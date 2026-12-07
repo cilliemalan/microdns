@@ -102,9 +102,9 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 9: Shipping
 
-- [ ] Docker build: confirm both test executables run in the build stage and the static binary starts in the `scratch` image (`docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 microdns`).
-- [ ] Manual smoke test against the container: add a record with `curl`, then resolve it with `dig @127.0.0.1 -p 5353`.
-- [ ] Add a `/data` directory owned by 65534:65534 to the `scratch` image (create it in the build stage and `COPY --chown=65534:65534` it), so a new named volume mounted there inherits writable ownership.
-- [ ] Persistence in the container: `-v microdns-data:/data -e MICRODNS_DB=/data/microdns.db`; records survive a container restart. Document in the README that bind mounts need to be writable by uid 65534.
-- [ ] `docker stop` exits promptly (SIGTERM handled, no 10-second wait).
-- [ ] README: usage, environment variables, API examples with `curl`, and how to point a container's DNS at microdns.
+- [x] Docker build: confirm both test executables run in the build stage and the static binary starts in the `scratch` image (`docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 microdns`).
+- [x] Manual smoke test against the container: add a record with `curl`, then resolve it with `dig @127.0.0.1 -p 5353`.
+- [x] Add a `/data` directory owned by 65534:65534 to the `scratch` image (create it in the build stage and `COPY --chown=65534:65534` it), so a new named volume mounted there inherits writable ownership.
+- [x] Persistence in the container: `-v microdns-data:/data -e MICRODNS_DB=/data/microdns.db`; records survive a container restart. Document in the README that bind mounts need to be writable by uid 65534.
+- [x] `docker stop` exits promptly (SIGTERM handled, no 10-second wait).
+- [x] README: usage, environment variables, API examples with `curl`, and how to point a container's DNS at microdns.
