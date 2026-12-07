@@ -7,6 +7,7 @@ add_library(microdns STATIC
     src/dns_question.cpp
     src/dns_record.cpp
     src/domain_name.cpp
+    src/http_server.cpp
     src/query_handler.cpp
     src/record.cpp
     src/record_index.cpp

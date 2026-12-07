@@ -75,7 +75,7 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] `DELETE /records/{id}` → 204 or 404.
 - [x] `DELETE /records` with filters or `all=true`: 400 when there are no filters, or when `all` is combined with filters, or when the type is invalid; 200 `{"deleted": n}`.
 - [x] `GET /healthz` → `{"status": "ok"}`.
-- [ ] uWebSockets adapter: collect request bodies (enforcing the 1 MiB cap), turn each into an `ApiRequest`, and write the `ApiResponse` back. Listen on the configured address and port; report the bound port (supports port 0).
+- [x] uWebSockets adapter: collect request bodies (enforcing the 1 MiB cap), turn each into an `ApiRequest`, and write the `ApiResponse` back. Listen on the configured address and port; report the bound port (supports port 0).
 
 ## Phase 7: DNS server and process wiring (§4.1, §4.5, §6, §8)
 
