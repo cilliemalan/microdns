@@ -1,0 +1,38 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace microdns {
+
+// Process configuration, read from environment variables (spec §6).
+struct Config {
+    // MICRODNS_DNS_PORT: DNS port for UDP and TCP; 0 picks an ephemeral port.
+    std::uint16_t dns_port = 53;
+    // MICRODNS_HTTP_PORT: HTTP API port; 0 picks an ephemeral port.
+    std::uint16_t http_port = 8080;
+    // MICRODNS_BIND: an IPv4 or IPv6 literal; "::" listens dual-stack.
+    std::string bind_address = "0.0.0.0";
+    // MICRODNS_API_KEY: enables API auth; empty counts as unset.
+    std::optional<std::string> api_key;
+    // MICRODNS_DB: SQLite database path; unset (or empty) means in-memory.
+    std::optional<std::string> db_path;
+    // MICRODNS_LOG_QUERIES: "0" disables the query log, "1" enables it.
+    bool log_queries = true;
+
+    // Looks up a variable by name; nullopt when it is unset.
+    using Getter = std::function<std::optional<std::string>(std::string_view name)>;
+
+    // Parses every variable through `get`, applying defaults for unset ones.
+    // On an invalid value returns a message that names the variable.
+    static std::expected<Config, std::string> from_env(const Getter& get);
+
+    // Same, reading the process environment.
+    static std::expected<Config, std::string> from_env();
+};
+
+} // namespace microdns

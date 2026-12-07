@@ -1,0 +1,119 @@
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <map>
+#include <string>
+
+#include "microdns/config.hpp"
+
+using microdns::Config;
+
+namespace {
+
+Config::Getter env(std::map<std::string, std::string, std::less<>> vars) {
+    return [vars = std::move(vars)](std::string_view name) -> std::optional<std::string> {
+        auto it = vars.find(name);
+        if (it == vars.end()) return std::nullopt;
+        return it->second;
+    };
+}
+
+void expect_error(std::map<std::string, std::string, std::less<>> vars, const std::string& variable) {
+    auto config = Config::from_env(env(vars));
+    ASSERT_FALSE(config.has_value()) << variable;
+    EXPECT_NE(config.error().find(variable), std::string::npos) << config.error();
+}
+
+} // namespace
+
+TEST(Config, DefaultsWhenNothingIsSet) {
+    auto config = Config::from_env(env({}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->dns_port, 53);
+    EXPECT_EQ(config->http_port, 8080);
+    EXPECT_EQ(config->bind_address, "0.0.0.0");
+    EXPECT_FALSE(config->api_key.has_value());
+    EXPECT_FALSE(config->db_path.has_value());
+    EXPECT_TRUE(config->log_queries);
+}
+
+TEST(Config, ReadsEveryVariable) {
+    auto config = Config::from_env(env({
+        {"MICRODNS_DNS_PORT", "5353"},
+        {"MICRODNS_HTTP_PORT", "9090"},
+        {"MICRODNS_BIND", "::"},
+        {"MICRODNS_API_KEY", "secret"},
+        {"MICRODNS_DB", "/data/microdns.db"},
+        {"MICRODNS_LOG_QUERIES", "0"},
+    }));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->dns_port, 5353);
+    EXPECT_EQ(config->http_port, 9090);
+    EXPECT_EQ(config->bind_address, "::");
+    EXPECT_EQ(config->api_key, "secret");
+    EXPECT_EQ(config->db_path, "/data/microdns.db");
+    EXPECT_FALSE(config->log_queries);
+}
+
+TEST(Config, AcceptsPortBounds) {
+    auto low = Config::from_env(env({{"MICRODNS_DNS_PORT", "0"}, {"MICRODNS_HTTP_PORT", "0"}}));
+    ASSERT_TRUE(low.has_value()) << low.error();
+    EXPECT_EQ(low->dns_port, 0);
+    EXPECT_EQ(low->http_port, 0);
+
+    auto high = Config::from_env(env({{"MICRODNS_DNS_PORT", "65535"}, {"MICRODNS_HTTP_PORT", "65535"}}));
+    ASSERT_TRUE(high.has_value()) << high.error();
+    EXPECT_EQ(high->dns_port, 65535);
+    EXPECT_EQ(high->http_port, 65535);
+}
+
+TEST(Config, RejectsInvalidPorts) {
+    for (const char* bad : {"", "65536", "-1", "abc", "53x", " 53", "53 ", "+53", "99999999999"}) {
+        expect_error({{"MICRODNS_DNS_PORT", bad}}, "MICRODNS_DNS_PORT");
+        expect_error({{"MICRODNS_HTTP_PORT", bad}}, "MICRODNS_HTTP_PORT");
+    }
+}
+
+TEST(Config, AcceptsIpLiterals) {
+    for (const char* address : {"127.0.0.1", "0.0.0.0", "::", "::1", "fe80::1", "2001:db8::42"}) {
+        auto config = Config::from_env(env({{"MICRODNS_BIND", address}}));
+        ASSERT_TRUE(config.has_value()) << address;
+        EXPECT_EQ(config->bind_address, address);
+    }
+}
+
+TEST(Config, RejectsNonLiteralAddresses) {
+    for (const char* bad : {"", "localhost", "256.0.0.1", "1.2.3", "::g", "[::1]", "127.0.0.1:53"}) {
+        expect_error({{"MICRODNS_BIND", bad}}, "MICRODNS_BIND");
+    }
+}
+
+TEST(Config, EmptyApiKeyCountsAsUnset) {
+    auto config = Config::from_env(env({{"MICRODNS_API_KEY", ""}}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_FALSE(config->api_key.has_value());
+}
+
+TEST(Config, EmptyDatabasePathMeansInMemory) {
+    auto config = Config::from_env(env({{"MICRODNS_DB", ""}}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_FALSE(config->db_path.has_value());
+}
+
+TEST(Config, ParsesLogQueries) {
+    auto on = Config::from_env(env({{"MICRODNS_LOG_QUERIES", "1"}}));
+    ASSERT_TRUE(on.has_value()) << on.error();
+    EXPECT_TRUE(on->log_queries);
+
+    for (const char* bad : {"", "yes", "true", "2", "00"}) {
+        expect_error({{"MICRODNS_LOG_QUERIES", bad}}, "MICRODNS_LOG_QUERIES");
+    }
+}
+
+TEST(Config, ReadsTheProcessEnvironment) {
+    ::setenv("MICRODNS_HTTP_PORT", "1234", 1);
+    auto config = Config::from_env();
+    ::unsetenv("MICRODNS_HTTP_PORT");
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->http_port, 1234);
+}

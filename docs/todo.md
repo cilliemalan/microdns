@@ -79,7 +79,7 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 7: DNS server and process wiring (§4.1, §4.5, §6, §8)
 
-- [ ] `Config::from_env(getter)`: parse every variable from §6 through an injectable getter, so it can be unit-tested; ports 0–65535; `MICRODNS_BIND` an IPv4 or IPv6 literal; empty API key counts as unset; errors name the variable.
+- [x] `Config::from_env(getter)`: parse every variable from §6 through an injectable getter, so it can be unit-tested; ports 0–65535; `MICRODNS_BIND` an IPv4 or IPv6 literal; empty API key counts as unset; errors name the variable.
 - [ ] Socket setup: UDP and TCP on the bind address and port; `::` with `IPV6_V6ONLY=0` for dual-stack; `SO_REUSEADDR` on TCP; report the bound port (supports 0).
 - [ ] `DnsServer` epoll loop on its own thread: UDP receive → query pipeline → send, using the client's size limit.
 - [ ] TCP in the same loop: length-prefixed framing, several queries per connection, 10-second idle timeout, a 256-connection cap (accept and close beyond it), non-blocking partial reads and writes.
