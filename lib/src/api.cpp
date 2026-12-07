@@ -1,0 +1,358 @@
+#include "microdns/api.hpp"
+
+#include <algorithm>
+#include <format>
+
+#include "microdns/record_json.hpp"
+#include "microdns/record_type.hpp"
+
+namespace microdns {
+
+namespace {
+
+using nlohmann::json;
+
+char ascii_lower(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
+
+bool iequals(std::string_view a, std::string_view b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return ascii_lower(x) == ascii_lower(y); });
+}
+
+std::optional<std::string_view> find_header(const std::vector<std::pair<std::string, std::string>>& headers,
+                                            std::string_view name) {
+    for (const auto& [key, value] : headers) {
+        if (iequals(key, name)) {
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+
+ApiResponse json_response(int status, json body) {
+    return ApiResponse{.status = status,
+                       .headers = {{"Content-Type", "application/json"}},
+                       .body = std::move(body)};
+}
+
+ApiResponse error(int status, std::string_view message) {
+    return json_response(status, json{{"error", message}});
+}
+
+ApiResponse store_error(const StoreError& e) {
+    return error(e.kind == StoreError::Kind::conflict ? 409 : 500, e.message);
+}
+
+int hex_value(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    c = ascii_lower(c);
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    return -1;
+}
+
+std::optional<std::string> percent_decode(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c == '+') {
+            out.push_back(' ');
+        } else if (c == '%') {
+            if (text.size() - i < 3) {
+                return std::nullopt;
+            }
+            int hi = hex_value(text[i + 1]);
+            int lo = hex_value(text[i + 2]);
+            if (hi < 0 || lo < 0) {
+                return std::nullopt;
+            }
+            out.push_back(static_cast<char>(hi * 16 + lo));
+            i += 2;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+// Query parameters for /records, validated.
+struct RecordsQuery {
+    RecordFilter filter;
+    bool all = false;
+};
+
+std::expected<RecordsQuery, std::string> parse_records_query(std::string_view query, bool allow_all) {
+    auto params = parse_query_string(query);
+    if (!params) {
+        return std::unexpected(std::string("malformed query string"));
+    }
+    RecordsQuery result;
+    bool seen_all = false;
+    for (const auto& [key, value] : *params) {
+        auto duplicate = [&] { return std::unexpected(std::format("query parameter '{}' given more than once", key)); };
+        if (key == "name") {
+            if (result.filter.name) {
+                return duplicate();
+            }
+            auto name = DomainName::parse(value);
+            if (!name) {
+                return std::unexpected(std::format("invalid name filter: {}", name.error()));
+            }
+            result.filter.name = std::move(*name);
+        } else if (key == "type") {
+            if (result.filter.type) {
+                return duplicate();
+            }
+            auto type = parse_record_type(value);
+            if (!type) {
+                return std::unexpected(std::format("invalid type filter: {}", type.error()));
+            }
+            result.filter.type = *type;
+        } else if (key == "owner") {
+            if (result.filter.owner) {
+                return duplicate();
+            }
+            auto owner = Owner::parse(value);
+            if (!owner) {
+                return std::unexpected(std::format("invalid owner filter: {}", owner.error()));
+            }
+            result.filter.owner = std::move(*owner);
+        } else if (key == "all" && allow_all) {
+            if (seen_all) {
+                return duplicate();
+            }
+            seen_all = true;
+            if (value != "true") {
+                return std::unexpected(std::string("query parameter 'all' must be 'true'"));
+            }
+            result.all = true;
+        } else {
+            return std::unexpected(std::format("unknown query parameter '{}'", key));
+        }
+    }
+    return result;
+}
+
+} // namespace
+
+std::optional<std::string_view> ApiRequest::header(std::string_view name) const {
+    return find_header(headers, name);
+}
+
+std::optional<std::string_view> ApiResponse::header(std::string_view name) const {
+    return find_header(headers, name);
+}
+
+std::string ApiResponse::body_text() const { return body ? body->dump() : std::string(); }
+
+bool constant_time_equal(std::string_view a, std::string_view b) {
+    const std::size_t n = std::max(a.size(), b.size());
+    volatile unsigned char diff = a.size() == b.size() ? 0 : 1;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto x = static_cast<unsigned char>(i < a.size() ? a[i] : 0);
+        const auto y = static_cast<unsigned char>(i < b.size() ? b[i] : 0);
+        diff = static_cast<unsigned char>(diff | (x ^ y));
+    }
+    return diff == 0;
+}
+
+std::optional<std::vector<std::pair<std::string, std::string>>> parse_query_string(std::string_view query) {
+    std::vector<std::pair<std::string, std::string>> params;
+    while (!query.empty()) {
+        auto amp = query.find('&');
+        std::string_view part = query.substr(0, amp);
+        query = amp == std::string_view::npos ? std::string_view() : query.substr(amp + 1);
+        if (part.empty()) {
+            continue;
+        }
+        auto eq = part.find('=');
+        auto key = percent_decode(part.substr(0, eq));
+        auto value = percent_decode(eq == std::string_view::npos ? std::string_view() : part.substr(eq + 1));
+        if (!key || !value) {
+            return std::nullopt;
+        }
+        params.emplace_back(std::move(*key), std::move(*value));
+    }
+    return params;
+}
+
+Api::Api(RecordStore& store, std::optional<std::string> api_key) : store_(&store) {
+    if (api_key && !api_key->empty()) {
+        api_key_ = std::move(api_key);
+    }
+}
+
+bool Api::authorized(const ApiRequest& request) const {
+    if (!api_key_) {
+        return true;
+    }
+    auto value = request.header("authorization");
+    if (!value) {
+        return false;
+    }
+    constexpr std::string_view scheme = "bearer";
+    std::string_view text = *value;
+    if (text.size() <= scheme.size() || !iequals(text.substr(0, scheme.size()), scheme) ||
+        text[scheme.size()] != ' ') {
+        return false;
+    }
+    std::string_view token = text.substr(scheme.size());
+    auto start = token.find_first_not_of(' ');
+    if (start == std::string_view::npos) {
+        return false;
+    }
+    token = token.substr(start);
+    token = token.substr(0, token.find_last_not_of(' ') + 1);
+    return constant_time_equal(token, *api_key_);
+}
+
+ApiResponse Api::handle(const ApiRequest& request) const {
+    const std::string_view path = request.path;
+    const std::string_view method = request.method;
+
+    if (path == "/healthz") {
+        if (method != "GET") {
+            return error(405, "method not allowed");
+        }
+        return json_response(200, json{{"status", "ok"}});
+    }
+
+    if (!authorized(request)) {
+        auto response = error(401, "missing or invalid API key");
+        response.headers.emplace_back("WWW-Authenticate", "Bearer");
+        return response;
+    }
+
+    constexpr std::string_view records_prefix = "/records/";
+    const bool is_collection = path == "/records";
+    const bool is_item = path.size() > records_prefix.size() && path.starts_with(records_prefix) &&
+                         path.find('/', records_prefix.size()) == std::string_view::npos;
+    if (!is_collection && !is_item) {
+        return error(404, "not found");
+    }
+
+    if (is_collection) {
+        if (method != "GET" && method != "POST" && method != "DELETE") {
+            return error(405, "method not allowed");
+        }
+    } else if (method != "GET" && method != "DELETE") {
+        return error(405, "method not allowed");
+    }
+
+    if (request.body.size() > max_body_size) {
+        return error(413, "request body too large");
+    }
+
+    if (is_collection) {
+        if (method == "POST") {
+            return post_records(request);
+        }
+        if (method == "GET") {
+            return get_records(request);
+        }
+        return delete_records(request);
+    }
+    const std::string_view id = path.substr(records_prefix.size());
+    return method == "GET" ? get_record(id) : delete_record(id);
+}
+
+ApiResponse Api::post_records(const ApiRequest& request) const {
+    json body = json::parse(request.body, nullptr, false);
+    if (body.is_discarded()) {
+        return error(400, "request body is not valid JSON");
+    }
+    if (!body.is_object() && !body.is_array()) {
+        return error(400, "request body must be a record object or an array of them");
+    }
+
+    std::vector<Record> records;
+    if (body.is_object()) {
+        auto record = record_from_json(body);
+        if (!record) {
+            return error(400, record.error());
+        }
+        records.push_back(std::move(*record));
+    } else {
+        records.reserve(body.size());
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            auto record = record_from_json(body[i]);
+            if (!record) {
+                return error(400, std::format("record {}: {}", i, record.error()));
+            }
+            records.push_back(std::move(*record));
+        }
+    }
+
+    auto stored = store_->add(records);
+    if (!stored) {
+        return store_error(stored.error());
+    }
+    if (body.is_object()) {
+        return json_response(201, record_to_json(stored->front()));
+    }
+    json result = json::array();
+    for (const auto& record : *stored) {
+        result.push_back(record_to_json(record));
+    }
+    return json_response(201, std::move(result));
+}
+
+ApiResponse Api::get_records(const ApiRequest& request) const {
+    auto query = parse_records_query(request.query, false);
+    if (!query) {
+        return error(400, query.error());
+    }
+    json result = json::array();
+    for (const auto& record : store_->list(query->filter)) {
+        result.push_back(record_to_json(record));
+    }
+    return json_response(200, std::move(result));
+}
+
+ApiResponse Api::delete_records(const ApiRequest& request) const {
+    auto query = parse_records_query(request.query, true);
+    if (!query) {
+        return error(400, query.error());
+    }
+    std::expected<std::size_t, StoreError> deleted;
+    if (query->all) {
+        if (!query->filter.empty()) {
+            return error(400, "'all' cannot be combined with filters");
+        }
+        deleted = store_->remove_all();
+    } else {
+        if (query->filter.empty()) {
+            return error(400, "at least one filter (name, type, owner) or all=true is required");
+        }
+        deleted = store_->remove_matching(query->filter);
+    }
+    if (!deleted) {
+        return store_error(deleted.error());
+    }
+    return json_response(200, json{{"deleted", *deleted}});
+}
+
+ApiResponse Api::get_record(std::string_view id) const {
+    auto record = store_->get(id);
+    if (!record) {
+        return error(404, "record not found");
+    }
+    return json_response(200, record_to_json(*record));
+}
+
+ApiResponse Api::delete_record(std::string_view id) const {
+    auto removed = store_->remove(id);
+    if (!removed) {
+        return store_error(removed.error());
+    }
+    if (!*removed) {
+        return error(404, "record not found");
+    }
+    return ApiResponse{.status = 204, .headers = {}, .body = std::nullopt};
+}
+
+} // namespace microdns

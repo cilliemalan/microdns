@@ -1,0 +1,355 @@
+#include <gtest/gtest.h>
+
+#include <optional>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+#include "microdns/api.hpp"
+
+using namespace microdns;
+using nlohmann::json;
+
+namespace {
+
+ApiRequest req(std::string method, std::string target, std::string body = {}) {
+    ApiRequest r;
+    r.method = std::move(method);
+    auto q = target.find('?');
+    r.path = target.substr(0, q);
+    if (q != std::string::npos) {
+        r.query = target.substr(q + 1);
+    }
+    r.body = std::move(body);
+    return r;
+}
+
+class ApiTest : public ::testing::Test {
+protected:
+    ApiTest() : store_(std::move(*RecordStore::open(":memory:"))), api_(store_, std::nullopt) {}
+
+    ApiResponse call(std::string method, std::string target, std::string body = {}) {
+        return api_.handle(req(std::move(method), std::move(target), std::move(body)));
+    }
+
+    json post(const json& body) {
+        auto r = call("POST", "/records", body.dump());
+        EXPECT_EQ(r.status, 201) << r.body_text();
+        return r.body.value_or(json());
+    }
+
+    RecordStore store_;
+    Api api_;
+};
+
+std::string error_of(const ApiResponse& r) {
+    EXPECT_TRUE(r.body && r.body->contains("error")) << r.body_text();
+    return r.body ? r.body->value("error", std::string()) : std::string();
+}
+
+} // namespace
+
+// --- helpers ---
+
+TEST(ConstantTimeEqual, ComparesContent) {
+    EXPECT_TRUE(constant_time_equal("secret", "secret"));
+    EXPECT_TRUE(constant_time_equal("", ""));
+    EXPECT_FALSE(constant_time_equal("secret", "secreT"));
+    EXPECT_FALSE(constant_time_equal("secret", "secret2"));
+    EXPECT_FALSE(constant_time_equal("secret", ""));
+    EXPECT_FALSE(constant_time_equal(std::string_view("a\0", 2), "a"));
+}
+
+TEST(ParseQueryString, DecodesPairs) {
+    auto p = parse_query_string("name=a.test&owner=team+a&type=%41&flag&&x=");
+    ASSERT_TRUE(p);
+    ASSERT_EQ(p->size(), 5u);
+    EXPECT_EQ((*p)[0], (std::pair<std::string, std::string>{"name", "a.test"}));
+    EXPECT_EQ((*p)[1].second, "team a");
+    EXPECT_EQ((*p)[2].second, "A");
+    EXPECT_EQ((*p)[3], (std::pair<std::string, std::string>{"flag", ""}));
+    EXPECT_EQ((*p)[4], (std::pair<std::string, std::string>{"x", ""}));
+}
+
+TEST(ParseQueryString, RejectsBadEscapes) {
+    EXPECT_FALSE(parse_query_string("a=%4"));
+    EXPECT_FALSE(parse_query_string("a=%zz"));
+    EXPECT_FALSE(parse_query_string("a=%"));
+}
+
+TEST(ApiRequest, HeaderLookupIsCaseInsensitive) {
+    ApiRequest r;
+    r.headers = {{"authorization", "Bearer x"}};
+    EXPECT_EQ(r.header("Authorization"), "Bearer x");
+    EXPECT_FALSE(r.header("content-type"));
+}
+
+// --- auth ---
+
+class ApiAuthTest : public ::testing::Test {
+protected:
+    ApiAuthTest() : store_(std::move(*RecordStore::open(":memory:"))), api_(store_, std::string("s3cret")) {}
+
+    ApiResponse call(std::string target, std::optional<std::string> auth) {
+        auto r = req("GET", std::move(target));
+        if (auth) {
+            r.headers.emplace_back("authorization", *auth);
+        }
+        return api_.handle(r);
+    }
+
+    RecordStore store_;
+    Api api_;
+};
+
+TEST_F(ApiAuthTest, MissingKeyGets401WithChallenge) {
+    auto r = call("/records", std::nullopt);
+    EXPECT_EQ(r.status, 401);
+    EXPECT_EQ(r.header("WWW-Authenticate"), "Bearer");
+    EXPECT_FALSE(error_of(r).empty());
+}
+
+TEST_F(ApiAuthTest, WrongKeyGets401) {
+    EXPECT_EQ(call("/records", "Bearer wrong").status, 401);
+    EXPECT_EQ(call("/records", "Bearer s3cre").status, 401);
+    EXPECT_EQ(call("/records", "Bearer s3cret2").status, 401);
+    EXPECT_EQ(call("/records", "Basic s3cret").status, 401);
+    EXPECT_EQ(call("/records", "s3cret").status, 401);
+    EXPECT_EQ(call("/records", "Bearer").status, 401);
+    EXPECT_EQ(call("/records", "Bearer ").status, 401);
+}
+
+TEST_F(ApiAuthTest, RightKeyIsAccepted) {
+    EXPECT_EQ(call("/records", "Bearer s3cret").status, 200);
+    EXPECT_EQ(call("/records", "bearer s3cret").status, 200);
+}
+
+TEST_F(ApiAuthTest, HealthzIsExempt) {
+    EXPECT_EQ(call("/healthz", std::nullopt).status, 200);
+}
+
+TEST_F(ApiAuthTest, UnknownPathsNeedAuthToo) {
+    EXPECT_EQ(call("/nope", std::nullopt).status, 401);
+    EXPECT_EQ(call("/nope", "Bearer s3cret").status, 404);
+}
+
+TEST(ApiAuth, EmptyKeyMeansOpen) {
+    auto store = std::move(*RecordStore::open(":memory:"));
+    Api api(store, std::string());
+    EXPECT_EQ(api.handle(req("GET", "/records")).status, 200);
+}
+
+// --- routing ---
+
+TEST_F(ApiTest, UnknownPathsGet404) {
+    for (const char* path : {"/", "/record", "/records/", "/records/1/x", "/healthz/x", "/recordsx"}) {
+        auto r = call("GET", path);
+        EXPECT_EQ(r.status, 404) << path;
+        EXPECT_FALSE(error_of(r).empty());
+        EXPECT_EQ(r.header("content-type"), "application/json");
+    }
+}
+
+TEST_F(ApiTest, WrongMethodsGet405) {
+    EXPECT_EQ(call("PUT", "/records").status, 405);
+    EXPECT_EQ(call("PATCH", "/records").status, 405);
+    EXPECT_EQ(call("POST", "/records/1").status, 405);
+    EXPECT_EQ(call("PUT", "/records/1").status, 405);
+    EXPECT_EQ(call("POST", "/healthz").status, 405);
+    EXPECT_EQ(call("DELETE", "/healthz").status, 405);
+}
+
+TEST_F(ApiTest, OversizedBodyGets413) {
+    std::string body(Api::max_body_size + 1, ' ');
+    auto r = call("POST", "/records", body);
+    EXPECT_EQ(r.status, 413);
+    EXPECT_FALSE(error_of(r).empty());
+    EXPECT_EQ(store_.list().size(), 0u);
+}
+
+TEST_F(ApiTest, Healthz) {
+    auto r = call("GET", "/healthz");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, (json{{"status", "ok"}}));
+}
+
+// --- POST /records ---
+
+TEST_F(ApiTest, PostSingleRecord) {
+    auto r = call("POST", "/records", R"({"name":"API.Test.","type":"a","address":"192.0.2.1","ttl":60})");
+    ASSERT_EQ(r.status, 201) << r.body_text();
+    EXPECT_EQ(r.header("Content-Type"), "application/json");
+    ASSERT_TRUE(r.body->is_object());
+    EXPECT_EQ((*r.body)["name"], "api.test");
+    EXPECT_EQ((*r.body)["type"], "A");
+    EXPECT_EQ((*r.body)["address"], "192.0.2.1");
+    EXPECT_EQ((*r.body)["ttl"], 60);
+    EXPECT_TRUE((*r.body)["id"].is_string());
+    EXPECT_FALSE(r.body->contains("owner"));
+}
+
+TEST_F(ApiTest, PostArrayKeepsInputOrder) {
+    auto body = post(json::array({
+        {{"name", "b.test"}, {"type", "A"}, {"address", "192.0.2.2"}},
+        {{"name", "a.test"}, {"type", "TXT"}, {"text", "hello"}, {"owner", "team"}},
+    }));
+    ASSERT_TRUE(body.is_array());
+    ASSERT_EQ(body.size(), 2u);
+    EXPECT_EQ(body[0]["name"], "b.test");
+    EXPECT_EQ(body[1]["text"], "hello");
+    EXPECT_EQ(body[1]["owner"], "team");
+}
+
+TEST_F(ApiTest, PostDuplicateReturnsExisting) {
+    auto first = post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"ttl", 60}});
+    auto second = post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"ttl", 300}});
+    EXPECT_EQ(first["id"], second["id"]);
+    EXPECT_EQ(second["ttl"], 60);
+    EXPECT_EQ(store_.list().size(), 1u);
+}
+
+TEST_F(ApiTest, PostInvalidJsonGets400) {
+    auto r = call("POST", "/records", "{not json");
+    EXPECT_EQ(r.status, 400);
+    EXPECT_FALSE(error_of(r).empty());
+    EXPECT_EQ(call("POST", "/records", "").status, 400);
+    EXPECT_EQ(call("POST", "/records", "42").status, 400);
+    EXPECT_EQ(call("POST", "/records", R"("a")").status, 400);
+}
+
+TEST_F(ApiTest, PostInvalidRecordGets400) {
+    auto r = call("POST", "/records", R"({"name":"a.test","type":"A","address":"nope"})");
+    EXPECT_EQ(r.status, 400);
+    EXPECT_FALSE(error_of(r).empty());
+}
+
+TEST_F(ApiTest, PostArrayIsAllOrNothing) {
+    auto r = call("POST", "/records",
+                  R"([{"name":"a.test","type":"A","address":"192.0.2.1"},
+                      {"name":"b.test","type":"A","address":"bad"}])");
+    EXPECT_EQ(r.status, 400);
+    EXPECT_NE(error_of(r).find("record 1"), std::string::npos) << error_of(r);
+    EXPECT_EQ(store_.list().size(), 0u);
+}
+
+TEST_F(ApiTest, PostCnameConflictGets409) {
+    post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    auto r = call("POST", "/records", R"({"name":"a.test","type":"CNAME","target":"b.test"})");
+    EXPECT_EQ(r.status, 409);
+    EXPECT_FALSE(error_of(r).empty());
+
+    auto batch = call("POST", "/records",
+                      R"([{"name":"c.test","type":"A","address":"192.0.2.3"},
+                          {"name":"c.test","type":"CNAME","target":"b.test"}])");
+    EXPECT_EQ(batch.status, 409);
+    EXPECT_EQ(store_.list().size(), 1u);
+}
+
+TEST_F(ApiTest, PostEmptyArray) {
+    auto r = call("POST", "/records", "[]");
+    EXPECT_EQ(r.status, 201);
+    EXPECT_EQ(r.body, json::array());
+}
+
+// --- GET /records ---
+
+class ApiListTest : public ApiTest {
+protected:
+    ApiListTest() {
+        post(json::array({
+            {{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"owner", "x"}},
+            {{"name", "a.test"}, {"type", "TXT"}, {"text", "t"}, {"owner", "y"}},
+            {{"name", "*.b.test"}, {"type", "A"}, {"address", "192.0.2.2"}, {"owner", "x"}},
+            {{"name", "c.test"}, {"type", "A"}, {"address", "192.0.2.3"}},
+        }));
+    }
+
+    std::size_t count(const std::string& target) {
+        auto r = call("GET", target);
+        EXPECT_EQ(r.status, 200) << target << " " << r.body_text();
+        return r.body ? r.body->size() : 0;
+    }
+};
+
+TEST_F(ApiListTest, NoFiltersListsAll) {
+    auto r = call("GET", "/records");
+    ASSERT_EQ(r.status, 200);
+    ASSERT_TRUE(r.body->is_array());
+    EXPECT_EQ(r.body->size(), 4u);
+}
+
+TEST_F(ApiListTest, Filters) {
+    EXPECT_EQ(count("/records?name=A.TEST."), 2u);
+    EXPECT_EQ(count("/records?type=a"), 3u);
+    EXPECT_EQ(count("/records?owner=x"), 2u);
+    EXPECT_EQ(count("/records?owner=x&type=A&name=a.test"), 1u);
+    EXPECT_EQ(count("/records?name=*.b.test"), 1u);
+    EXPECT_EQ(count("/records?name=%2A.b.test"), 1u);
+    EXPECT_EQ(count("/records?name=x.b.test"), 0u);
+    EXPECT_EQ(count("/records?type=MX"), 0u);
+}
+
+TEST_F(ApiListTest, BadFiltersGet400) {
+    for (const char* target : {"/records?type=SRV", "/records?name=bad..name", "/records?owner=",
+                               "/records?bogus=1", "/records?all=true", "/records?name=a.test&name=c.test",
+                               "/records?name=%zz"}) {
+        auto r = call("GET", target);
+        EXPECT_EQ(r.status, 400) << target;
+        EXPECT_FALSE(error_of(r).empty());
+    }
+}
+
+// --- GET/DELETE /records/{id} ---
+
+TEST_F(ApiTest, GetById) {
+    auto created = post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    std::string id = created["id"];
+    auto r = call("GET", "/records/" + id);
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, created);
+    EXPECT_EQ(call("GET", "/records/999").status, 404);
+    EXPECT_EQ(call("GET", "/records/abc").status, 404);
+}
+
+TEST_F(ApiTest, DeleteById) {
+    auto created = post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    std::string id = created["id"];
+    auto r = call("DELETE", "/records/" + id);
+    EXPECT_EQ(r.status, 204);
+    EXPECT_FALSE(r.body);
+    EXPECT_EQ(r.body_text(), "");
+    EXPECT_EQ(store_.list().size(), 0u);
+
+    auto again = call("DELETE", "/records/" + id);
+    EXPECT_EQ(again.status, 404);
+    EXPECT_FALSE(error_of(again).empty());
+}
+
+// --- DELETE /records ---
+
+TEST_F(ApiListTest, DeleteByFilter) {
+    auto r = call("DELETE", "/records?owner=x");
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    EXPECT_EQ(r.body, (json{{"deleted", 2}}));
+    EXPECT_EQ(store_.list().size(), 2u);
+
+    auto none = call("DELETE", "/records?owner=nobody");
+    EXPECT_EQ(none.body, (json{{"deleted", 0}}));
+}
+
+TEST_F(ApiListTest, DeleteAll) {
+    auto r = call("DELETE", "/records?all=true");
+    ASSERT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, (json{{"deleted", 4}}));
+    EXPECT_EQ(store_.list().size(), 0u);
+}
+
+TEST_F(ApiListTest, DeleteRejectsBadCombinations) {
+    for (const char* target : {"/records", "/records?all=true&owner=x", "/records?all=false",
+                               "/records?type=SRV", "/records?bogus=1", "/records?all=true&all=true"}) {
+        auto r = call("DELETE", target);
+        EXPECT_EQ(r.status, 400) << target;
+        EXPECT_FALSE(error_of(r).empty());
+    }
+    EXPECT_EQ(store_.list().size(), 4u);
+}

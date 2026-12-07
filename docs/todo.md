@@ -67,14 +67,14 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 6: HTTP API (§5)
 
-- [ ] Transport-independent API layer: `ApiRequest` (method, path, query string, headers, body) → `ApiResponse` (status, headers, JSON body), so it can be unit-tested without sockets.
-- [ ] Auth check: constant-time comparison; 401 with `WWW-Authenticate: Bearer`; `/healthz` exempt; no key configured → open.
-- [ ] Routing: 404 for unknown paths, 405 for wrong methods, 413 for bodies over 1 MiB, `{"error": ...}` bodies.
-- [ ] `POST /records`: single object or array, 201 with records in input order, 400 for validation errors, 409 for conflicts.
-- [ ] `GET /records` with filters, and `GET /records/{id}` (404 when unknown).
-- [ ] `DELETE /records/{id}` → 204 or 404.
-- [ ] `DELETE /records` with filters or `all=true`: 400 when there are no filters, or when `all` is combined with filters, or when the type is invalid; 200 `{"deleted": n}`.
-- [ ] `GET /healthz` → `{"status": "ok"}`.
+- [x] Transport-independent API layer: `ApiRequest` (method, path, query string, headers, body) → `ApiResponse` (status, headers, JSON body), so it can be unit-tested without sockets.
+- [x] Auth check: constant-time comparison; 401 with `WWW-Authenticate: Bearer`; `/healthz` exempt; no key configured → open.
+- [x] Routing: 404 for unknown paths, 405 for wrong methods, 413 for bodies over 1 MiB, `{"error": ...}` bodies.
+- [x] `POST /records`: single object or array, 201 with records in input order, 400 for validation errors, 409 for conflicts.
+- [x] `GET /records` with filters, and `GET /records/{id}` (404 when unknown).
+- [x] `DELETE /records/{id}` → 204 or 404.
+- [x] `DELETE /records` with filters or `all=true`: 400 when there are no filters, or when `all` is combined with filters, or when the type is invalid; 200 `{"deleted": n}`.
+- [x] `GET /healthz` → `{"status": "ok"}`.
 - [ ] uWebSockets adapter: collect request bodies (enforcing the 1 MiB cap), turn each into an `ApiRequest`, and write the `ApiResponse` back. Listen on the configured address and port; report the bound port (supports port 0).
 
 ## Phase 7: DNS server and process wiring (§4.1, §4.5, §6, §8)
