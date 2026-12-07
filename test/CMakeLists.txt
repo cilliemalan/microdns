@@ -14,12 +14,14 @@ FetchContent_MakeAvailable(googletest)
 add_executable(microdns_tests
     dependencies_test.cpp
     dns_header_test.cpp
+    dns_question_test.cpp
     domain_name_test.cpp
     record_json_test.cpp
     record_test.cpp
     record_type_test.cpp
     version_test.cpp
     wire_bytes_test.cpp
+    wire_name_test.cpp
 )
 target_link_libraries(microdns_tests PRIVATE microdns microdns_warnings GTest::gtest_main)
 

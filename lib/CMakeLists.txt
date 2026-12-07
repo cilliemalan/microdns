@@ -1,11 +1,13 @@
 add_library(microdns STATIC
     src/dns_header.cpp
+    src/dns_question.cpp
     src/domain_name.cpp
     src/record.cpp
     src/record_json.cpp
     src/record_type.cpp
     src/version.cpp
     src/wire_bytes.cpp
+    src/wire_name.cpp
 )
 
 target_include_directories(microdns PUBLIC include)

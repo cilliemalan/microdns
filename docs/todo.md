@@ -36,9 +36,9 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 - [x] Byte reader and writer helpers (big-endian u16/u32, bounds-checked).
 - [x] Header encode/decode (ID, flags, opcode, RCODE, section counts).
-- [ ] Name decoding with compression pointers; reject pointer loops, forward-pointer abuse, and over-long names or labels.
-- [ ] Name encoding with compression (map of name suffix → offset).
-- [ ] Question decode/encode, unknown types and classes kept as raw numbers.
+- [x] Name decoding with compression pointers; reject pointer loops, forward-pointer abuse, and over-long names or labels.
+- [x] Name encoding with compression (map of name suffix → offset).
+- [x] Question decode/encode, unknown types and classes kept as raw numbers.
 - [ ] RDATA encoding for A, AAAA, CNAME, MX and TXT (TXT split into 255-byte character strings).
 - [ ] OPT record: parse from the additional section (UDP size, version, extended RCODE bits) and encode the response OPT (version 0, payload 1232); detect more than one OPT.
 - [ ] `parse_query(bytes)` → parsed query, or "drop" (under 12 bytes or QR set), or a FORMERR result that carries the ID (and question if parsed).
