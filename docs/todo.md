@@ -93,12 +93,12 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 - [x] Test fixture: start a `Server` in-process with ports 0, an in-memory database, and an optional API key; stop it on teardown.
 - [x] Minimal test clients: a UDP and TCP DNS client (built from the library's wire-format code) and a small blocking HTTP/1.1 client over a socket.
-- [ ] API end-to-end: add, list, get, delete by id, bulk delete by owner, delete all, 401 with and without the key, `/healthz` open.
-- [ ] DNS end-to-end over UDP and TCP: A, AAAA, CNAME chain, TXT over 255 bytes, MX, wildcard, NXDOMAIN, NODATA, ANY.
-- [ ] Add-then-query and delete-then-query: answers change immediately after the API call returns.
-- [ ] Truncation: a large record set over UDP without EDNS → TC=1; the same over TCP → full answer.
-- [ ] Persistence: start with a temporary database file, add records, stop, start again, and the records still resolve.
-- [ ] Malformed packet → FORMERR; non-QUERY opcode → REFUSED.
+- [x] API end-to-end: add, list, get, delete by id, bulk delete by owner, delete all, 401 with and without the key, `/healthz` open.
+- [x] DNS end-to-end over UDP and TCP: A, AAAA, CNAME chain, TXT over 255 bytes, MX, wildcard, NXDOMAIN, NODATA, ANY.
+- [x] Add-then-query and delete-then-query: answers change immediately after the API call returns.
+- [x] Truncation: a large record set over UDP without EDNS → TC=1; the same over TCP → full answer.
+- [x] Persistence: start with a temporary database file, add records, stop, start again, and the records still resolve.
+- [x] Malformed packet → FORMERR; non-QUERY opcode → REFUSED.
 
 ## Phase 9: Shipping
 
