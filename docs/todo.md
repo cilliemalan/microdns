@@ -34,8 +34,8 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 3: DNS wire format (§4.2, §4.4)
 
-- [ ] Byte reader and writer helpers (big-endian u16/u32, bounds-checked).
-- [ ] Header encode/decode (ID, flags, opcode, RCODE, section counts).
+- [x] Byte reader and writer helpers (big-endian u16/u32, bounds-checked).
+- [x] Header encode/decode (ID, flags, opcode, RCODE, section counts).
 - [ ] Name decoding with compression pointers; reject pointer loops, forward-pointer abuse, and over-long names or labels.
 - [ ] Name encoding with compression (map of name suffix → offset).
 - [ ] Question decode/encode, unknown types and classes kept as raw numbers.
