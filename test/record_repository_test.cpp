@@ -1,0 +1,273 @@
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <format>
+
+#include <unistd.h>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <sqlite3.h>
+
+#include "microdns/record_repository.hpp"
+
+using namespace microdns;
+
+namespace {
+
+template <typename T>
+T ok(std::expected<T, std::string> result) {
+    EXPECT_TRUE(result.has_value()) << result.error();
+    return std::move(*result);
+}
+
+Record make(std::string_view n, RecordData data, std::optional<std::string> owner = {},
+            std::uint32_t ttl = 0) {
+    Record r{.id = {}, .name = ok(DomainName::parse(n)), .ttl = ttl, .owner = {}, .data = std::move(data)};
+    if (owner) {
+        r.owner = ok(Owner::parse(*owner));
+    }
+    return r;
+}
+
+RecordData a(std::string_view address) { return ok(Ipv4Address::parse(address)); }
+RecordData aaaa(std::string_view address) { return ok(Ipv6Address::parse(address)); }
+RecordData txt(std::string_view text) { return ok(TxtData::parse(text)); }
+RecordData cname(std::string_view target) {
+    return CnameData{ok(DomainName::parse(target, DomainName::Wildcard::forbidden))};
+}
+RecordData mx(std::uint16_t preference, std::string_view exchange) {
+    return MxData{preference, ok(MxExchange::parse(exchange))};
+}
+
+RecordRepository memory() { return ok(RecordRepository::open(":memory:")); }
+
+// A temporary database path, removed (with its WAL files) on destruction.
+class TempDb {
+public:
+    TempDb() {
+        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        path_ = std::filesystem::temp_directory_path() /
+                std::format("microdns_{}_{}_{}.db", info->test_suite_name(), info->name(), ::getpid());
+        cleanup();
+    }
+    ~TempDb() { cleanup(); }
+    std::string path() const { return path_.string(); }
+
+    // Runs one statement directly against the file with SQLite.
+    void exec(const std::string& sql) const {
+        sqlite3* db = nullptr;
+        ASSERT_EQ(sqlite3_open(path().c_str(), &db), SQLITE_OK);
+        EXPECT_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK) << sqlite3_errmsg(db);
+        sqlite3_close(db);
+    }
+    std::string query_text(const std::string& sql) const {
+        sqlite3* db = nullptr;
+        sqlite3_open(path().c_str(), &db);
+        sqlite3_stmt* stmt = nullptr;
+        sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+        std::string result;
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            result = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        return result;
+    }
+
+private:
+    void cleanup() {
+        std::error_code ec;
+        for (const char* suffix : {"", "-wal", "-shm"}) {
+            std::filesystem::remove(path_.string() + suffix, ec);
+        }
+    }
+
+    std::filesystem::path path_;
+};
+
+} // namespace
+
+TEST(RecordDataText, RoundTripsEveryType) {
+    const std::vector<std::pair<RecordData, std::string>> cases = {
+        {a("192.0.2.1"), "192.0.2.1"},
+        {aaaa("2001:DB8:0:0::1"), "2001:db8::1"},
+        {cname("Target.Test."), "target.test"},
+        {mx(10, "Mail.Test"), "10 mail.test"},
+        {mx(0, "."), "0 ."},
+        {txt("hello world"), "hello world"},
+        {txt(""), ""},
+    };
+    for (const auto& [data, text] : cases) {
+        EXPECT_EQ(record_data_to_text(data), text);
+        EXPECT_EQ(ok(record_data_from_text(record_type_of(data), text)), data) << text;
+    }
+}
+
+TEST(RecordDataText, RejectsInvalidText) {
+    EXPECT_FALSE(record_data_from_text(RecordType::A, "nope"));
+    EXPECT_FALSE(record_data_from_text(RecordType::MX, "mail.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::MX, "70000 mail.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::MX, "x mail.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::CNAME, "*.test"));
+}
+
+TEST(RecordRepository, NewMemoryDatabaseIsEmpty) {
+    auto repo = memory();
+    EXPECT_TRUE(ok(repo.load_all()).empty());
+}
+
+TEST(RecordRepository, InsertReturnsDecimalIdsInOrderAndLoadsBack) {
+    auto repo = memory();
+    std::vector<Record> batch = {
+        make("api.test", a("192.0.2.1"), "alice", 60),
+        make("api.test", aaaa("2001:db8::1")),
+        make("www.test", cname("api.test"), "bob"),
+        make("test", mx(10, "mail.test"), {}, 300),
+        make("test", txt("v=spf1 -all")),
+    };
+    auto ids = ok(repo.insert(batch));
+    ASSERT_EQ(ids.size(), batch.size());
+    EXPECT_EQ(ids, (std::vector<std::string>{"1", "2", "3", "4", "5"}));
+
+    auto loaded = ok(repo.load_all());
+    ASSERT_EQ(loaded.size(), batch.size());
+    for (std::size_t i = 0; i < batch.size(); ++i) {
+        EXPECT_EQ(loaded[i].id, ids[i]);
+        EXPECT_TRUE(is_duplicate(loaded[i], batch[i])) << i;
+        EXPECT_EQ(loaded[i].ttl, batch[i].ttl);
+    }
+}
+
+TEST(RecordRepository, EmptyBatchInsertsNothing) {
+    auto repo = memory();
+    EXPECT_TRUE(ok(repo.insert({})).empty());
+}
+
+TEST(RecordRepository, UniqueIndexRejectsDuplicatesAndRollsBackTheBatch) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("api.test", a("192.0.2.1"))}));
+
+    // The second record duplicates the first stored one (no owner).
+    auto result = repo.insert(std::vector{make("x.test", a("192.0.2.9")), make("api.test", a("192.0.2.1"), {}, 99)});
+    EXPECT_FALSE(result);
+    EXPECT_EQ(ok(repo.load_all()).size(), 1u);
+
+    // A different owner, or an owner versus none, is not a duplicate.
+    ok(repo.insert(std::vector{make("api.test", a("192.0.2.1"), "alice")}));
+    EXPECT_FALSE(repo.insert(std::vector{make("api.test", a("192.0.2.1"), "alice")}));
+    EXPECT_EQ(ok(repo.load_all()).size(), 2u);
+}
+
+TEST(RecordRepository, RemoveById) {
+    auto repo = memory();
+    auto ids = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1")), make("b.test", a("192.0.2.2"))}));
+    EXPECT_TRUE(ok(repo.remove(ids[0])));
+    EXPECT_FALSE(ok(repo.remove(ids[0])));
+    EXPECT_FALSE(ok(repo.remove("999")));
+    EXPECT_FALSE(ok(repo.remove("abc")));
+    EXPECT_FALSE(ok(repo.remove("")));
+    EXPECT_FALSE(ok(repo.remove("-2")));
+    EXPECT_FALSE(ok(repo.remove("2x")));
+    auto left = ok(repo.load_all());
+    ASSERT_EQ(left.size(), 1u);
+    EXPECT_EQ(left[0].id, ids[1]);
+}
+
+TEST(RecordRepository, RemoveMatchingFilters) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{
+        make("a.test", a("192.0.2.1"), "alice"),
+        make("a.test", txt("hi"), "alice"),
+        make("b.test", a("192.0.2.2"), "alice"),
+        make("a.test", a("192.0.2.3"), "bob"),
+        make("a.test", a("192.0.2.4")),
+    }));
+
+    RecordFilter by_owner_name_type{.name = ok(DomainName::parse("a.test")), .type = RecordType::A,
+                                    .owner = ok(Owner::parse("alice"))};
+    EXPECT_EQ(ok(repo.remove_matching(by_owner_name_type)), 1u);
+
+    RecordFilter by_owner{.name = {}, .type = {}, .owner = ok(Owner::parse("alice"))};
+    EXPECT_EQ(ok(repo.remove_matching(by_owner)), 2u);
+    EXPECT_EQ(ok(repo.remove_matching(by_owner)), 0u);
+
+    RecordFilter by_type{.name = {}, .type = RecordType::A, .owner = {}};
+    EXPECT_EQ(ok(repo.remove_matching(by_type)), 2u);
+    EXPECT_TRUE(ok(repo.load_all()).empty());
+}
+
+TEST(RecordRepository, RemoveAllReturnsCount) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("a.test", a("192.0.2.1")), make("b.test", a("192.0.2.2"))}));
+    EXPECT_EQ(ok(repo.remove_all()), 2u);
+    EXPECT_EQ(ok(repo.remove_all()), 0u);
+}
+
+TEST(RecordRepository, IdsAreNotReusedAfterDeletingTheHighest) {
+    auto repo = memory();
+    auto first = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1")), make("b.test", a("192.0.2.2"))}));
+    EXPECT_TRUE(ok(repo.remove(first[1])));
+    auto second = ok(repo.insert(std::vector{make("c.test", a("192.0.2.3"))}));
+    EXPECT_NE(second[0], first[0]);
+    EXPECT_NE(second[0], first[1]);
+}
+
+TEST(RecordRepository, FileDatabaseUsesWalAndSetsUserVersion) {
+    TempDb db;
+    { auto repo = ok(RecordRepository::open(db.path())); }
+    EXPECT_EQ(db.query_text("PRAGMA journal_mode"), "wal");
+    EXPECT_EQ(db.query_text("PRAGMA user_version"), "1");
+}
+
+TEST(RecordRepository, FileDatabaseKeepsRecordsAndIdsAcrossReopen) {
+    TempDb db;
+    std::vector<std::string> ids;
+    {
+        auto repo = ok(RecordRepository::open(db.path()));
+        ids = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1"), "alice", 5), make("b.test", txt("x"))}));
+    }
+    auto repo = ok(RecordRepository::open(db.path()));
+    auto loaded = ok(repo.load_all());
+    ASSERT_EQ(loaded.size(), 2u);
+    EXPECT_EQ(loaded[0].id, ids[0]);
+    EXPECT_EQ(loaded[1].id, ids[1]);
+    EXPECT_EQ(loaded[0].owner->str(), "alice");
+    EXPECT_EQ(loaded[0].ttl, 5u);
+}
+
+TEST(RecordRepository, RefusesUnknownSchemaVersion) {
+    TempDb db;
+    db.exec("PRAGMA user_version = 2");
+    auto repo = RecordRepository::open(db.path());
+    ASSERT_FALSE(repo);
+    EXPECT_NE(repo.error().find("version 2"), std::string::npos) << repo.error();
+}
+
+TEST(RecordRepository, RefusesUnversionedDatabaseWithTables) {
+    TempDb db;
+    db.exec("CREATE TABLE other (x INTEGER)");
+    EXPECT_FALSE(RecordRepository::open(db.path()));
+}
+
+TEST(RecordRepository, ReportsUnopenablePath) {
+    auto repo = RecordRepository::open("/nonexistent-dir/microdns.db");
+    ASSERT_FALSE(repo);
+    EXPECT_NE(repo.error().find("/nonexistent-dir/microdns.db"), std::string::npos);
+}
+
+TEST(RecordRepository, LoadReportsCorruptRows) {
+    TempDb db;
+    { ok(RecordRepository::open(db.path())); }
+    db.exec("INSERT INTO records (owner, name, type, ttl, data) VALUES (NULL, 'a.test', 'A', 0, 'bogus')");
+    auto repo = ok(RecordRepository::open(db.path()));
+    EXPECT_FALSE(repo.load_all());
+}
+
+TEST(RecordRepository, MoveTransfersTheConnection) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("a.test", a("192.0.2.1"))}));
+    RecordRepository moved = std::move(repo);
+    EXPECT_EQ(ok(moved.load_all()).size(), 1u);
+}

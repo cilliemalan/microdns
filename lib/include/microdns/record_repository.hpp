@@ -1,0 +1,78 @@
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "microdns/record.hpp"
+#include "microdns/record_index.hpp"
+
+struct sqlite3;
+
+namespace microdns {
+
+// The SQLite persistence layer (spec §7, ADR 0001). Records live in one
+// table:
+//
+//   records(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NULL, name TEXT NOT NULL,
+//           type TEXT NOT NULL, ttl INTEGER NOT NULL, data TEXT NOT NULL)
+//
+// with a unique index on (ifnull(owner, ''), name, type, data). `data` is the
+// canonical text of the type-specific fields (see record_data_to_text). The
+// integer id is exposed as a decimal string; AUTOINCREMENT keeps ids of
+// deleted records from being reused, so a stale id never hits a new record.
+//
+// Errors are returned as human-readable messages. Not thread-safe: only the
+// HTTP thread uses the repository.
+class RecordRepository {
+public:
+    // The schema version stored in `PRAGMA user_version`.
+    static constexpr int schema_version = 1;
+
+    // Opens (creating if needed) the database at `path`, or an in-memory
+    // database for ":memory:". A new database gets the schema and
+    // user_version 1; a database with any other version, or an unversioned
+    // database that already holds tables, is refused. File databases use WAL.
+    static std::expected<RecordRepository, std::string> open(const std::string& path);
+
+    RecordRepository(RecordRepository&& other) noexcept;
+    RecordRepository& operator=(RecordRepository&& other) noexcept;
+    RecordRepository(const RecordRepository&) = delete;
+    RecordRepository& operator=(const RecordRepository&) = delete;
+    ~RecordRepository();
+
+    // Inserts the records in one transaction (their ids are ignored) and
+    // returns the assigned ids in input order. Nothing is stored on failure.
+    std::expected<std::vector<std::string>, std::string> insert(std::span<const Record> records);
+
+    // Deletes the record with this id. Returns false if there was none
+    // (including ids that are not decimal integers).
+    std::expected<bool, std::string> remove(std::string_view id);
+
+    // Deletes every record matching the filter and returns how many.
+    std::expected<std::size_t, std::string> remove_matching(const RecordFilter& filter);
+
+    // Deletes every record and returns how many there were.
+    std::expected<std::size_t, std::string> remove_all();
+
+    // Every stored record, ordered by id.
+    std::expected<std::vector<Record>, std::string> load_all() const;
+
+private:
+    explicit RecordRepository(sqlite3* db) : db_(db) {}
+
+    sqlite3* db_ = nullptr;
+};
+
+// The canonical text stored in the `data` column: the address for A and
+// AAAA (canonical IPv6), the target for CNAME, "<preference> <exchange>" for
+// MX, and the joined text for TXT.
+std::string record_data_to_text(const RecordData& data);
+
+// Parses `data` column text back into record data of the given type.
+std::expected<RecordData, std::string> record_data_from_text(RecordType type, std::string_view text);
+
+} // namespace microdns

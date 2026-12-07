@@ -59,9 +59,9 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 5: Persistence and the record store (§7, ADR 0001)
 
-- [ ] `RecordRepository` on SQLite: open a path or `:memory:`, set `PRAGMA user_version = 1` on a new database and refuse unknown versions, and use WAL mode for file databases.
-- [ ] Schema: `records(id INTEGER PRIMARY KEY, owner TEXT NULL, name TEXT NOT NULL, type TEXT NOT NULL, ttl INTEGER NOT NULL, data TEXT NOT NULL)`, where `data` is the canonical text of the type-specific fields. Unique index on `(ifnull(owner, ''), name, type, data)`. Expose the id as a decimal string in the API.
-- [ ] Repository operations: insert a batch in one transaction (returning ids), delete by id, delete by filters, delete all (returning counts), and load all.
+- [x] `RecordRepository` on SQLite: open a path or `:memory:`, set `PRAGMA user_version = 1` on a new database and refuse unknown versions, and use WAL mode for file databases.
+- [x] Schema: `records(id INTEGER PRIMARY KEY, owner TEXT NULL, name TEXT NOT NULL, type TEXT NOT NULL, ttl INTEGER NOT NULL, data TEXT NOT NULL)`, where `data` is the canonical text of the type-specific fields. Unique index on `(ifnull(owner, ''), name, type, data)`. Expose the id as a decimal string in the API.
+- [x] Repository operations: insert a batch in one transaction (returning ids), delete by id, delete by filters, delete all (returning counts), and load all.
 - [ ] `RecordStore` façade (write-through): validate → check duplicates and CNAME conflicts → commit to SQLite → apply to the index. A failed commit leaves the index untouched. Arrays are all-or-nothing, and duplicates return the existing record.
 - [ ] Startup load: rebuild the index from the repository; ids are stable across a reopen (test with a temporary file).
 

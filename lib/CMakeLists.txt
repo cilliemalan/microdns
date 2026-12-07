@@ -10,6 +10,7 @@ add_library(microdns STATIC
     src/record.cpp
     src/record_index.cpp
     src/record_json.cpp
+    src/record_repository.cpp
     src/record_type.cpp
     src/version.cpp
     src/wire_bytes.cpp
