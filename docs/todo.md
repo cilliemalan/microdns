@@ -40,10 +40,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Name encoding with compression (map of name suffix → offset).
 - [x] Question decode/encode, unknown types and classes kept as raw numbers.
 - [x] RDATA encoding for A, AAAA, CNAME, MX and TXT (TXT split into 255-byte character strings).
-- [ ] OPT record: parse from the additional section (UDP size, version, extended RCODE bits) and encode the response OPT (version 0, payload 1232); detect more than one OPT.
-- [ ] `parse_query(bytes)` → parsed query, or "drop" (under 12 bytes or QR set), or a FORMERR result that carries the ID (and question if parsed).
-- [ ] `encode_response(response, size_limit)` with truncation: if over the limit, set TC, keep the question, empty the answer section.
-- [ ] Extended-RCODE support for BADVERS (upper bits in OPT).
+- [x] OPT record: parse from the additional section (UDP size, version, extended RCODE bits) and encode the response OPT (version 0, payload 1232); detect more than one OPT.
+- [x] `parse_query(bytes)` → parsed query, or "drop" (under 12 bytes or QR set), or a FORMERR result that carries the ID (and question if parsed).
+- [x] `encode_response(response, size_limit)` with truncation: if over the limit, set TC, keep the question, empty the answer section.
+- [x] Extended-RCODE support for BADVERS (upper bits in OPT).
 
 ## Phase 4: In-memory index and answer logic (§3.2–3.3, §4.3)
 

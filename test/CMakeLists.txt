@@ -14,6 +14,8 @@ FetchContent_MakeAvailable(googletest)
 add_executable(microdns_tests
     dependencies_test.cpp
     dns_header_test.cpp
+    dns_message_test.cpp
+    dns_opt_test.cpp
     dns_question_test.cpp
     dns_record_test.cpp
     domain_name_test.cpp

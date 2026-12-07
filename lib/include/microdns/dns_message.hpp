@@ -1,0 +1,82 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "microdns/dns_header.hpp"
+#include "microdns/dns_opt.hpp"
+#include "microdns/dns_question.hpp"
+#include "microdns/record.hpp"
+#include "microdns/wire_name.hpp"
+
+namespace microdns {
+
+// A well-formed query: exactly one question and at most one OPT record.
+struct Query {
+    Header header;
+    Question question;
+    std::optional<Edns> edns; // present when the query carried an OPT record
+
+    friend bool operator==(const Query&, const Query&) = default;
+};
+
+// The packet gets no response: shorter than a header, or QR set (§4.2).
+struct DropPacket {
+    friend bool operator==(const DropPacket&, const DropPacket&) = default;
+};
+
+// The packet gets a FORMERR response (§4.2): a malformed section, QDCOUNT
+// other than 1, or more than one OPT record.
+struct FormatError {
+    Header header;                    // as received, for the ID, opcode and RD
+    std::optional<Question> question; // echoed when it was parsed
+    std::string reason;
+
+    friend bool operator==(const FormatError&, const FormatError&) = default;
+};
+
+using ParsedQuery = std::variant<Query, DropPacket, FormatError>;
+
+// Parses a query packet. Every section is walked so malformed records are
+// caught; records in the answer, authority and additional sections other
+// than the OPT are skipped. Bytes after the last section are ignored.
+ParsedQuery parse_query(std::span<const std::uint8_t> packet);
+
+// One answer record. The owner is a WireName so answers can be named exactly
+// as the query spelled them.
+struct ResourceRecord {
+    WireName name;
+    std::uint32_t ttl = 0;
+    RecordData data;
+
+    friend bool operator==(const ResourceRecord&, const ResourceRecord&) = default;
+};
+
+// A response before encoding. QR is always set and RA always clear.
+struct Response {
+    std::uint16_t id = 0;
+    Opcode opcode = Opcode::query;
+    bool aa = true;
+    bool rd = false;
+    Rcode rcode = Rcode::noerror;
+    std::optional<Question> question;
+    std::vector<ResourceRecord> answers;
+    bool edns = false; // append an OPT record; forced on for extended RCODEs
+};
+
+// Largest DNS message over TCP (the 2-byte length prefix).
+inline constexpr std::size_t max_message_size = 65535;
+
+// Encodes a response with name compression. If it would exceed `size_limit`
+// bytes it is re-encoded with TC set, the question kept and the answer
+// section emptied (§4.4). The low four RCODE bits go in the header and the
+// rest in the OPT record.
+std::vector<std::uint8_t> encode_response(const Response& response,
+                                          std::size_t size_limit = max_message_size);
+
+} // namespace microdns
