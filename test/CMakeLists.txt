@@ -14,6 +14,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(microdns_tests
     dependencies_test.cpp
     domain_name_test.cpp
+    record_json_test.cpp
     record_test.cpp
     record_type_test.cpp
     version_test.cpp

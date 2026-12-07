@@ -29,8 +29,8 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Type-specific data types: IPv4 address, IPv6 address (parse any form with `inet_pton`, format canonically with `inet_ntop`), CNAME target, MX (preference + exchange), TXT (text ≤ 4096 bytes).
 - [x] `Record`: id, name, type, ttl (0–2147483647, default 0), optional owner (1–255 characters), data.
 - [x] Equality for duplicate detection: owner, name, type and data, ignoring TTL and id.
-- [ ] JSON → `Record` validation: exactly the fields for the type; reject missing, extra or wrongly typed fields with a clear message; treat `null` owner as no owner.
-- [ ] `Record` → JSON: lowercase names, uppercase type, omit `owner` when absent, canonical IPv6, joined TXT.
+- [x] JSON → `Record` validation: exactly the fields for the type; reject missing, extra or wrongly typed fields with a clear message; treat `null` owner as no owner.
+- [x] `Record` → JSON: lowercase names, uppercase type, omit `owner` when absent, canonical IPv6, joined TXT.
 
 ## Phase 3: DNS wire format (§4.2, §4.4)
 
