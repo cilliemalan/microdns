@@ -1,10 +1,12 @@
 add_library(microdns STATIC
+    src/answer.cpp
     src/dns_header.cpp
     src/dns_message.cpp
     src/dns_opt.cpp
     src/dns_question.cpp
     src/dns_record.cpp
     src/domain_name.cpp
+    src/query_handler.cpp
     src/record.cpp
     src/record_index.cpp
     src/record_json.cpp

@@ -51,11 +51,11 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Index mutations: insert, remove by id, remove matching filters, remove all, plus listing by filters (name, type, owner). All under a `std::shared_mutex` (exclusive for writes, shared for reads).
 - [x] Duplicate lookup: find an existing record with the same owner, name, type and data.
 - [x] CNAME conflict checks: a CNAME next to another type → conflict; a CNAME with a different target → conflict. Check a batch against the index and against itself.
-- [ ] Answer logic as a pure function over a read-locked index: exact match, empty non-terminal → NODATA, wildcard through the closest encloser, answers named after the query, NXDOMAIN.
-- [ ] CNAME chasing: append the chain, follow local targets, up to 8 CNAMEs; a loop or more hops → SERVFAIL; RCODE taken from the final target.
-- [ ] Type selection: the matching record set, ANY returns every record at the matched name, unstored types get NODATA or NXDOMAIN.
-- [ ] Answer shaping: drop duplicate data across owners, and apply the lowest TTL in the set to every record.
-- [ ] Full query pipeline: parsed query → REFUSED for non-QUERY opcodes and non-IN classes, BADVERS for EDNS version > 0, otherwise answer logic → encoded response with flags (QR, AA, RD copied, RA=0) and OPT when the query had one.
+- [x] Answer logic as a pure function over a read-locked index: exact match, empty non-terminal → NODATA, wildcard through the closest encloser, answers named after the query, NXDOMAIN.
+- [x] CNAME chasing: append the chain, follow local targets, up to 8 CNAMEs; a loop or more hops → SERVFAIL; RCODE taken from the final target.
+- [x] Type selection: the matching record set, ANY returns every record at the matched name, unstored types get NODATA or NXDOMAIN.
+- [x] Answer shaping: drop duplicate data across owners, and apply the lowest TTL in the set to every record.
+- [x] Full query pipeline: parsed query → REFUSED for non-QUERY opcodes and non-IN classes, BADVERS for EDNS version > 0, otherwise answer logic → encoded response with flags (QR, AA, RD copied, RA=0) and OPT when the query had one.
 
 ## Phase 5: Persistence and the record store (§7, ADR 0001)
 

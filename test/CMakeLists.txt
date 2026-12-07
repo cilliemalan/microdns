@@ -12,6 +12,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(googletest)
 
 add_executable(microdns_tests
+    answer_test.cpp
     dependencies_test.cpp
     dns_header_test.cpp
     dns_message_test.cpp
@@ -19,6 +20,7 @@ add_executable(microdns_tests
     dns_question_test.cpp
     dns_record_test.cpp
     domain_name_test.cpp
+    query_handler_test.cpp
     record_index_test.cpp
     record_json_test.cpp
     record_test.cpp

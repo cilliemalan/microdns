@@ -1,0 +1,77 @@
+#include "microdns/query_handler.hpp"
+
+#include <type_traits>
+#include <variant>
+
+#include "microdns/answer.hpp"
+
+namespace microdns {
+
+namespace {
+
+Response response_to(const Header& header, std::optional<Question> question, Rcode rcode) {
+    Response response;
+    response.id = header.id;
+    response.opcode = header.opcode;
+    response.aa = true;
+    response.rd = header.rd;
+    response.rcode = rcode;
+    response.question = std::move(question);
+    return response;
+}
+
+Response respond_to_query(const RecordIndex::Reader& index, const Query& query) {
+    Response response = response_to(query.header, query.question, Rcode::noerror);
+    response.edns = query.edns.has_value();
+    if (query.header.opcode != Opcode::query || query.question.qclass != class_in) {
+        response.rcode = Rcode::refused;
+        return response;
+    }
+    if (query.edns && query.edns->version > 0) {
+        response.rcode = Rcode::badvers;
+        return response;
+    }
+    Answer answer = answer_question(index, query.question.name, query.question.type);
+    response.rcode = answer.rcode;
+    response.answers = std::move(answer.records);
+    return response;
+}
+
+} // namespace
+
+std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQuery& query) {
+    return std::visit(
+        [&](const auto& parsed) -> std::optional<Response> {
+            using T = std::decay_t<decltype(parsed)>;
+            if constexpr (std::is_same_v<T, DropPacket>) {
+                return std::nullopt;
+            } else if constexpr (std::is_same_v<T, FormatError>) {
+                return response_to(parsed.header, parsed.question, Rcode::formerr);
+            } else {
+                return respond_to_query(index, parsed);
+            }
+        },
+        query);
+}
+
+std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
+                                                       std::span<const std::uint8_t> packet,
+                                                       Transport transport) {
+    const ParsedQuery parsed = parse_query(packet);
+    std::optional<Response> response;
+    {
+        const auto reader = index.read();
+        response = respond(reader, parsed);
+    }
+    if (!response) {
+        return std::nullopt;
+    }
+    std::size_t limit = max_message_size;
+    if (transport == Transport::udp) {
+        const auto* query = std::get_if<Query>(&parsed);
+        limit = udp_size_limit(query ? query->edns : std::nullopt);
+    }
+    return encode_response(*response, limit);
+}
+
+} // namespace microdns
