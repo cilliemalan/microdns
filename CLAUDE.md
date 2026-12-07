@@ -7,11 +7,15 @@ A DNS server in C++23. All logic lives in `libmicrodns` (`lib/`) so it is testab
 ```sh
 cmake --preset debug && cmake --build --preset debug
 ./build/debug/microdns_tests
+./build/debug/microdns_integration_tests
 ```
 
-- Run tests by executing `microdns_tests` directly; the project has no ctest integration. New test files go in `test/` and are added to the `microdns_tests` target.
+- Run tests by executing the test binaries directly; the project has no ctest integration.
+- Two GoogleTest executables, both defined in `test/CMakeLists.txt`:
+  - `microdns_tests`: unit tests. New files go in `test/` and are added to this target.
+  - `microdns_integration_tests`: end-to-end tests that start a server in-process and talk to it over sockets. New files go in `test/integration/` and are added to this target.
 - Binaries land in the root of the build directory (`build/<preset>/`).
-- Verify the shipping build with `docker build -t microdns .`: it compiles on Alpine, links statically against musl, and runs the tests.
+- Verify the shipping build with `docker build -t microdns .`: it compiles on Alpine, links statically against musl, and runs both test executables.
 
 ## Toolchain constraints
 

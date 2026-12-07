@@ -16,3 +16,9 @@ add_executable(microdns_tests
     version_test.cpp
 )
 target_link_libraries(microdns_tests PRIVATE microdns microdns_warnings GTest::gtest_main)
+
+# End-to-end tests that start a server in-process and talk to it over sockets.
+add_executable(microdns_integration_tests
+    integration/smoke_test.cpp
+)
+target_link_libraries(microdns_integration_tests PRIVATE microdns microdns_warnings GTest::gtest_main)

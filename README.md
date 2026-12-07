@@ -10,6 +10,7 @@ runs in a `FROM scratch` container image.
 | `lib/`  | `libmicrodns`, the core library (`lib/include/microdns/` for public headers) |
 | `src/`  | `microdns`, the server executable                |
 | `test/` | `microdns_tests`, GoogleTest unit tests          |
+| `test/integration/` | `microdns_integration_tests`, end-to-end tests against an in-process server |
 
 All binaries are written to the root of the build directory.
 
@@ -22,6 +23,7 @@ Host builds link dynamically against your system libc.
 cmake --preset debug
 cmake --build --preset debug
 ./build/debug/microdns_tests
+./build/debug/microdns_integration_tests
 ./build/debug/microdns
 ```
 
@@ -36,8 +38,8 @@ Use the `release` preset for an optimised build in `build/release`.
 
 ## Container image
 
-The Dockerfile builds on Alpine (musl), links statically, runs the unit tests
-(a failing test fails the build) and copies the stripped binary into a
+The Dockerfile builds on Alpine (musl), links statically, runs the unit and integration
+tests (a failing test fails the build) and copies the stripped binary into a
 `scratch` image that runs as an unprivileged user.
 
 ```sh

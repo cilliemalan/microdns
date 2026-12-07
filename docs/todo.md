@@ -12,9 +12,9 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Add a smoke test per dependency (parse a JSON string; open `:memory:` SQLite and run `SELECT 1`; construct a `uWS::App`) to prove the dependencies link.
   - [x] nlohmann/json and SQLite (`test/dependencies_test.cpp`).
   - [x] uWebSockets.
-- [ ] Create the `test/integration/` directory and a `microdns_integration_tests` target (GoogleTest) with one trivial test.
-- [ ] Update the Dockerfile to run `./build/microdns_integration_tests` after the unit tests. Verify with `docker build -t microdns .` (static musl link with all three dependencies).
-- [ ] Update `CLAUDE.md` and `README.md` to describe the second test executable.
+- [x] Create the `test/integration/` directory and a `microdns_integration_tests` target (GoogleTest) with one trivial test.
+- [x] Update the Dockerfile to run `./build/microdns_integration_tests` after the unit tests. Verify with `docker build -t microdns .` (static musl link with all three dependencies).
+- [x] Update `CLAUDE.md` and `README.md` to describe the second test executable.
 
 ## Phase 1: Names (§2)
 

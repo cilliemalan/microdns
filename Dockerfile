@@ -10,7 +10,8 @@ RUN cmake -S . -B build -G Ninja \
         -DMICRODNS_STATIC=ON \
         -DCMAKE_EXE_LINKER_FLAGS=-s \
     && cmake --build build \
-    && ./build/microdns_tests
+    && ./build/microdns_tests \
+    && ./build/microdns_integration_tests
 
 FROM scratch
 
