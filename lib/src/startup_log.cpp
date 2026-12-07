@@ -1,0 +1,34 @@
+#include "microdns/startup_log.hpp"
+
+#include <format>
+#include <string_view>
+
+#include "microdns/version.hpp"
+
+namespace microdns {
+
+namespace {
+
+// "address:port", with IPv6 addresses in brackets.
+std::string format_listen(std::string_view address, std::uint16_t port) {
+    if (address.find(':') != std::string_view::npos) {
+        return std::format("[{}]:{}", address, port);
+    }
+    return std::format("{}:{}", address, port);
+}
+
+} // namespace
+
+std::vector<std::string> startup_log_lines(const Config& config, std::uint16_t dns_port,
+                                           std::uint16_t http_port) {
+    return {
+        std::format("microdns {}", version()),
+        std::format("dns listening on {} (udp, tcp)", format_listen(config.bind_address, dns_port)),
+        std::format("http listening on {}", format_listen(config.bind_address, http_port)),
+        std::format("api auth {}", config.api_key ? "enabled" : "disabled"),
+        std::format("database {}", config.db_path ? *config.db_path : "in-memory"),
+        std::format("query log {}", config.log_queries ? "enabled" : "disabled"),
+    };
+}
+
+} // namespace microdns

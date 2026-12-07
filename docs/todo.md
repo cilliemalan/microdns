@@ -85,13 +85,13 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] TCP in the same loop: length-prefixed framing, several queries per connection, 10-second idle timeout, a 256-connection cap (accept and close beyond it), non-blocking partial reads and writes.
 - [x] Query log line (§4.5), switchable through config; written from the DNS thread without interleaving lines.
 - [x] Shutdown of the DNS thread through an `eventfd` in the epoll set, then join.
-- [ ] `Server` (in the library): from a `Config`, open the repository, load the index, start the DNS thread and the HTTP loop, and expose the bound DNS and HTTP ports plus `stop()`. Startup failures (bind, database) reported as errors.
-- [ ] Startup log lines: addresses and ports, auth enabled/disabled (never the key), database path or `in-memory`.
-- [ ] `src/main.cpp`: block SIGTERM and SIGINT, read the config (exit 2 on error), start the `Server` (exit 1 on failure), wait for a signal on a dedicated thread, stop the server (stop the HTTP loop through `uWS::Loop::defer` by closing the listen socket), and exit 0.
+- [x] `Server` (in the library): from a `Config`, open the repository, load the index, start the DNS thread and the HTTP loop, and expose the bound DNS and HTTP ports plus `stop()`. Startup failures (bind, database) reported as errors.
+- [x] Startup log lines: addresses and ports, auth enabled/disabled (never the key), database path or `in-memory`.
+- [x] `src/main.cpp`: block SIGTERM and SIGINT, read the config (exit 2 on error), start the `Server` (exit 1 on failure), wait for a signal on a dedicated thread, stop the server (stop the HTTP loop through `uWS::Loop::defer` by closing the listen socket), and exit 0.
 
 ## Phase 8: Integration tests (§10)
 
-- [ ] Test fixture: start a `Server` in-process with ports 0, an in-memory database, and an optional API key; stop it on teardown.
+- [x] Test fixture: start a `Server` in-process with ports 0, an in-memory database, and an optional API key; stop it on teardown.
 - [x] Minimal test clients: a UDP and TCP DNS client (built from the library's wire-format code) and a small blocking HTTP/1.1 client over a socket.
 - [ ] API end-to-end: add, list, get, delete by id, bulk delete by owner, delete all, 401 with and without the key, `/healthz` open.
 - [ ] DNS end-to-end over UDP and TCP: A, AAAA, CNAME chain, TXT over 255 bytes, MX, wildcard, NXDOMAIN, NODATA, ANY.

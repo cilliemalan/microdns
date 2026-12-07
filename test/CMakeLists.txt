@@ -30,6 +30,7 @@ add_executable(microdns_tests
     record_store_test.cpp
     record_test.cpp
     record_type_test.cpp
+    startup_log_test.cpp
     version_test.cpp
     wire_bytes_test.cpp
     wire_name_test.cpp
@@ -42,6 +43,7 @@ add_executable(microdns_integration_tests
     integration/dns_server_test.cpp
     integration/http_client.cpp
     integration/http_server_test.cpp
+    integration/server_test.cpp
     integration/smoke_test.cpp
 )
 target_link_libraries(microdns_integration_tests PRIVATE microdns microdns_warnings GTest::gtest_main)

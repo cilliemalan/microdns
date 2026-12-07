@@ -19,6 +19,8 @@ add_library(microdns STATIC
     src/record_repository.cpp
     src/record_store.cpp
     src/record_type.cpp
+    src/server.cpp
+    src/startup_log.cpp
     src/version.cpp
     src/wire_bytes.cpp
     src/wire_name.cpp

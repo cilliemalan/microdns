@@ -1,0 +1,52 @@
+#include "microdns/server.hpp"
+
+#include <format>
+#include <utility>
+
+namespace microdns {
+
+Server::Server(Config config, RecordStore store)
+    : config_(std::move(config)), store_(std::make_unique<RecordStore>(std::move(store))) {}
+
+std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& config) {
+    auto store = RecordStore::open(config.db_path.value_or(":memory:"));
+    if (!store) {
+        return std::unexpected(std::move(store.error()));
+    }
+    std::unique_ptr<Server> server(new Server(config, std::move(*store)));
+    server->api_ = std::make_unique<Api>(*server->store_, config.api_key);
+
+    DnsServer::Options dns_options{.bind_address = config.bind_address, .port = config.dns_port};
+    if (config.log_queries) {
+        dns_options.log = write_log_line;
+    }
+    auto dns = DnsServer::start(server->store_->index(), std::move(dns_options));
+    if (!dns) {
+        return std::unexpected(std::format("cannot start DNS server: {}", dns.error()));
+    }
+    server->dns_ = std::move(*dns);
+
+    auto http = HttpServer::start(*server->api_, config.bind_address, config.http_port);
+    if (!http) {
+        return std::unexpected(std::format("cannot start HTTP server: {}", http.error()));
+    }
+    server->http_ = std::move(*http);
+    return server;
+}
+
+Server::~Server() { stop(); }
+
+std::vector<std::string> Server::startup_log() const {
+    return startup_log_lines(config_, dns_port(), http_port());
+}
+
+void Server::stop() {
+    if (http_) {
+        http_->stop();
+    }
+    if (dns_) {
+        dns_->stop();
+    }
+}
+
+} // namespace microdns
