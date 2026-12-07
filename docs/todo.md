@@ -25,10 +25,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 2: Record model and JSON (§3)
 
-- [ ] `RecordType` enum (A, AAAA, CNAME, TXT, MX), case-insensitive parse, uppercase format, and the DNS numeric type codes.
-- [ ] Type-specific data types: IPv4 address, IPv6 address (parse any form with `inet_pton`, format canonically with `inet_ntop`), CNAME target, MX (preference + exchange), TXT (text ≤ 4096 bytes).
-- [ ] `Record`: id, name, type, ttl (0–2147483647, default 0), optional owner (1–255 characters), data.
-- [ ] Equality for duplicate detection: owner, name, type and data, ignoring TTL and id.
+- [x] `RecordType` enum (A, AAAA, CNAME, TXT, MX), case-insensitive parse, uppercase format, and the DNS numeric type codes.
+- [x] Type-specific data types: IPv4 address, IPv6 address (parse any form with `inet_pton`, format canonically with `inet_ntop`), CNAME target, MX (preference + exchange), TXT (text ≤ 4096 bytes).
+- [x] `Record`: id, name, type, ttl (0–2147483647, default 0), optional owner (1–255 characters), data.
+- [x] Equality for duplicate detection: owner, name, type and data, ignoring TTL and id.
 - [ ] JSON → `Record` validation: exactly the fields for the type; reject missing, extra or wrongly typed fields with a clear message; treat `null` owner as no owner.
 - [ ] `Record` → JSON: lowercase names, uppercase type, omit `owner` when absent, canonical IPv6, joined TXT.
 
