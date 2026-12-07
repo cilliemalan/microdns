@@ -4,6 +4,7 @@
 
 namespace microdns {
 
-std::string_view greeting();
+// The project version from CMake, e.g. "0.1.0".
+std::string_view version();
 
 } // namespace microdns

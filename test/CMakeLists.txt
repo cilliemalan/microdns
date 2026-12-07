@@ -12,6 +12,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(googletest)
 
 add_executable(microdns_tests
-    greeting_test.cpp
+    dependencies_test.cpp
+    version_test.cpp
 )
 target_link_libraries(microdns_tests PRIVATE microdns microdns_warnings GTest::gtest_main)

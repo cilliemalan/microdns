@@ -1,6 +1,10 @@
 add_library(microdns STATIC
-    src/greeting.cpp
+    src/version.cpp
 )
 
 target_include_directories(microdns PUBLIC include)
-target_link_libraries(microdns PRIVATE microdns_warnings)
+target_compile_definitions(microdns PRIVATE MICRODNS_VERSION="${PROJECT_VERSION}")
+target_link_libraries(microdns
+    PUBLIC nlohmann_json::nlohmann_json sqlite3
+    PRIVATE microdns_warnings
+)
