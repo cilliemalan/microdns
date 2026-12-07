@@ -47,10 +47,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 4: In-memory index and answer logic (§3.2–3.3, §4.3)
 
-- [ ] `RecordIndex`: records by id, plus a lookup by name → type → records. Tracks which names have descendants with records, for empty non-terminals and the closest encloser.
-- [ ] Index mutations: insert, remove by id, remove matching filters, remove all, plus listing by filters (name, type, owner). All under a `std::shared_mutex` (exclusive for writes, shared for reads).
-- [ ] Duplicate lookup: find an existing record with the same owner, name, type and data.
-- [ ] CNAME conflict checks: a CNAME next to another type → conflict; a CNAME with a different target → conflict. Check a batch against the index and against itself.
+- [x] `RecordIndex`: records by id, plus a lookup by name → type → records. Tracks which names have descendants with records, for empty non-terminals and the closest encloser.
+- [x] Index mutations: insert, remove by id, remove matching filters, remove all, plus listing by filters (name, type, owner). All under a `std::shared_mutex` (exclusive for writes, shared for reads).
+- [x] Duplicate lookup: find an existing record with the same owner, name, type and data.
+- [x] CNAME conflict checks: a CNAME next to another type → conflict; a CNAME with a different target → conflict. Check a batch against the index and against itself.
 - [ ] Answer logic as a pure function over a read-locked index: exact match, empty non-terminal → NODATA, wildcard through the closest encloser, answers named after the query, NXDOMAIN.
 - [ ] CNAME chasing: append the chain, follow local targets, up to 8 CNAMEs; a loop or more hops → SERVFAIL; RCODE taken from the final target.
 - [ ] Type selection: the matching record set, ANY returns every record at the matched name, unstored types get NODATA or NXDOMAIN.

@@ -19,6 +19,7 @@ add_executable(microdns_tests
     dns_question_test.cpp
     dns_record_test.cpp
     domain_name_test.cpp
+    record_index_test.cpp
     record_json_test.cpp
     record_test.cpp
     record_type_test.cpp
