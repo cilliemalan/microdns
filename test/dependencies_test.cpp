@@ -3,6 +3,7 @@
 
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
+#include <App.h>
 
 TEST(Dependencies, NlohmannJsonParses) {
     auto j = nlohmann::json::parse(R"({"name": "example.com", "ttl": 60})");
@@ -23,4 +24,9 @@ TEST(Dependencies, SqliteRunsSelectOne) {
 
     EXPECT_EQ(sqlite3_threadsafe(), 1);
     sqlite3_close(db);
+}
+
+TEST(Dependencies, UWebSocketsAppConstructs) {
+    uWS::App app;
+    EXPECT_FALSE(app.constructorFailed());
 }

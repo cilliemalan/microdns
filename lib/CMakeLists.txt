@@ -5,6 +5,6 @@ add_library(microdns STATIC
 target_include_directories(microdns PUBLIC include)
 target_compile_definitions(microdns PRIVATE MICRODNS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(microdns
-    PUBLIC nlohmann_json::nlohmann_json sqlite3
+    PUBLIC nlohmann_json::nlohmann_json sqlite3 uwebsockets
     PRIVATE microdns_warnings
 )

@@ -7,11 +7,11 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Remove the placeholder `greeting.hpp`, `greeting.cpp` and `greeting_test.cpp`. Make `src/main.cpp` an empty `main` returning 0, so the build stays green.
 - [x] Add nlohmann/json via FetchContent, pinned to the latest release tag, and link it to `libmicrodns`.
 - [x] Add the SQLite amalgamation via FetchContent (release zip URL plus `URL_HASH`) as a static C library target. Compile it with `SQLITE_THREADSAFE=1`, `SQLITE_OMIT_LOAD_EXTENSION` and `SQLITE_DEFAULT_FOREIGN_KEYS=1`, and link it to `libmicrodns`.
-- [ ] Add uSockets and uWebSockets via FetchContent, pinned to matching release tags. Build uSockets' C sources as a static library target with `LIBUS_NO_SSL`, and use uWebSockets headers with `UWS_NO_ZLIB`. Link both to `libmicrodns`. Confirm the flag names against the pinned versions.
+- [x] Add uSockets and uWebSockets via FetchContent, pinned to matching release tags. Build uSockets' C sources as a static library target with `LIBUS_NO_SSL`, and use uWebSockets headers with `UWS_NO_ZLIB`. Link both to `libmicrodns`. Confirm the flag names against the pinned versions.
 - [x] Add `project(... LANGUAGES C CXX)`, since SQLite and uSockets are C.
-- [ ] Add a smoke test per dependency (parse a JSON string; open `:memory:` SQLite and run `SELECT 1`; construct a `uWS::App`) to prove the dependencies link.
+- [x] Add a smoke test per dependency (parse a JSON string; open `:memory:` SQLite and run `SELECT 1`; construct a `uWS::App`) to prove the dependencies link.
   - [x] nlohmann/json and SQLite (`test/dependencies_test.cpp`).
-  - [ ] uWebSockets.
+  - [x] uWebSockets.
 - [ ] Create the `test/integration/` directory and a `microdns_integration_tests` target (GoogleTest) with one trivial test.
 - [ ] Update the Dockerfile to run `./build/microdns_integration_tests` after the unit tests. Verify with `docker build -t microdns .` (static musl link with all three dependencies).
 - [ ] Update `CLAUDE.md` and `README.md` to describe the second test executable.
