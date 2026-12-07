@@ -24,6 +24,7 @@ add_executable(microdns_tests
     record_index_test.cpp
     record_json_test.cpp
     record_repository_test.cpp
+    record_store_test.cpp
     record_test.cpp
     record_type_test.cpp
     version_test.cpp
