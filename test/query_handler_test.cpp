@@ -193,3 +193,37 @@ TEST_F(QueryHandlerTest, UdpWithEdnsUsesTheClientLimit) {
     EXPECT_EQ(header_of(*message).ancount, 40);
     EXPECT_EQ(header_of(*message).arcount, 1);
 }
+
+TEST_F(QueryHandlerTest, HandleQueryReportsQuestionRcodeAndAnswers) {
+    const auto handled = handle_query(index_, make_query(api_test, A), Transport::udp);
+    ASSERT_TRUE(handled);
+    ASSERT_TRUE(handled->question);
+    EXPECT_EQ(handled->question->name, api_test);
+    EXPECT_EQ(handled->question->type, A);
+    EXPECT_EQ(handled->rcode, Rcode::noerror);
+    EXPECT_EQ(handled->answers, 1u);
+    EXPECT_EQ(handled->message, *handle_packet(index_, make_query(api_test, A), Transport::udp));
+}
+
+TEST_F(QueryHandlerTest, HandleQueryCountsNoAnswersWhenTruncated) {
+    const auto udp = handle_query(index_, make_query(big_test, A), Transport::udp);
+    ASSERT_TRUE(udp);
+    EXPECT_EQ(udp->answers, 0u);
+    const auto tcp = handle_query(index_, make_query(big_test, A), Transport::tcp);
+    ASSERT_TRUE(tcp);
+    EXPECT_EQ(tcp->answers, 40u);
+}
+
+TEST_F(QueryHandlerTest, HandleQueryReportsNxdomainAndFormerr) {
+    const auto nx = handle_query(index_, make_query(WireName{{"nope", "test"}}, A), Transport::udp);
+    ASSERT_TRUE(nx);
+    EXPECT_EQ(nx->rcode, Rcode::nxdomain);
+    EXPECT_EQ(nx->answers, 0u);
+
+    Bytes packet = make_query(api_test, A);
+    packet.resize(14); // header plus a truncated question
+    const auto formerr = handle_query(index_, packet, Transport::udp);
+    ASSERT_TRUE(formerr);
+    EXPECT_EQ(formerr->rcode, Rcode::formerr);
+    EXPECT_FALSE(formerr->question);
+}

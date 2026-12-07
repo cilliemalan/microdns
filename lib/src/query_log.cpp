@@ -1,0 +1,73 @@
+#include "microdns/query_log.hpp"
+
+#include <format>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+
+#include "microdns/record_type.hpp"
+
+namespace microdns {
+
+std::string rcode_name(Rcode rcode) {
+    switch (rcode) {
+    case Rcode::noerror: return "NOERROR";
+    case Rcode::formerr: return "FORMERR";
+    case Rcode::servfail: return "SERVFAIL";
+    case Rcode::nxdomain: return "NXDOMAIN";
+    case Rcode::notimp: return "NOTIMP";
+    case Rcode::refused: return "REFUSED";
+    case Rcode::badvers: return "BADVERS";
+    }
+    return std::format("RCODE{}", static_cast<std::uint16_t>(rcode));
+}
+
+std::string qtype_name(std::uint16_t type) {
+    if (const auto stored = record_type_from_code(type)) {
+        return std::string(to_string(*stored));
+    }
+    switch (type) {
+    case 2: return "NS";
+    case 6: return "SOA";
+    case 12: return "PTR";
+    case 33: return "SRV";
+    case 65: return "HTTPS";
+    case qtype_any: return "ANY";
+    default: return std::format("TYPE{}", type);
+    }
+}
+
+std::string format_endpoint(const sockaddr_storage& address) {
+    char text[INET6_ADDRSTRLEN] = {};
+    if (address.ss_family == AF_INET) {
+        const auto& v4 = reinterpret_cast<const sockaddr_in&>(address);
+        inet_ntop(AF_INET, &v4.sin_addr, text, sizeof text);
+        return std::format("{}:{}", text, ntohs(v4.sin_port));
+    }
+    if (address.ss_family == AF_INET6) {
+        const auto& v6 = reinterpret_cast<const sockaddr_in6&>(address);
+        const std::uint16_t port = ntohs(v6.sin6_port);
+        if (IN6_IS_ADDR_V4MAPPED(&v6.sin6_addr)) {
+            inet_ntop(AF_INET, &v6.sin6_addr.s6_addr[12], text, sizeof text);
+            return std::format("{}:{}", text, port);
+        }
+        inet_ntop(AF_INET6, &v6.sin6_addr, text, sizeof text);
+        return std::format("[{}]:{}", text, port);
+    }
+    return "unknown";
+}
+
+std::string format_query_log(std::string_view client, Transport transport,
+                             const HandledPacket& handled) {
+    std::string name = "-";
+    std::string type = "-";
+    if (handled.question) {
+        name = handled.question->name.to_text();
+        type = qtype_name(handled.question->type);
+    }
+    return std::format("query client={} proto={} name={} type={} rcode={} answers={}", client,
+                       transport == Transport::udp ? "udp" : "tcp", name, type,
+                       rcode_name(handled.rcode), handled.answers);
+}
+
+} // namespace microdns

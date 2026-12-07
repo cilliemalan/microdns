@@ -54,9 +54,9 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQu
         query);
 }
 
-std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
-                                                       std::span<const std::uint8_t> packet,
-                                                       Transport transport) {
+std::optional<HandledPacket> handle_query(const RecordIndex& index,
+                                          std::span<const std::uint8_t> packet,
+                                          Transport transport) {
     const ParsedQuery parsed = parse_query(packet);
     std::optional<Response> response;
     {
@@ -71,7 +71,23 @@ std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
         const auto* query = std::get_if<Query>(&parsed);
         limit = udp_size_limit(query ? query->edns : std::nullopt);
     }
-    return encode_response(*response, limit);
+    HandledPacket handled;
+    handled.message = encode_response(*response, limit);
+    handled.question = std::move(response->question);
+    handled.rcode = response->rcode;
+    // ANCOUNT of what was encoded: zero when the response was truncated.
+    handled.answers = (std::size_t{handled.message[6]} << 8) | handled.message[7];
+    return handled;
+}
+
+std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
+                                                       std::span<const std::uint8_t> packet,
+                                                       Transport transport) {
+    auto handled = handle_query(index, packet, transport);
+    if (!handled) {
+        return std::nullopt;
+    }
+    return std::move(handled->message);
 }
 
 } // namespace microdns

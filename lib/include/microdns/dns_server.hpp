@@ -1,0 +1,76 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include "microdns/dns_socket.hpp"
+#include "microdns/record_index.hpp"
+#include "microdns/unique_fd.hpp"
+
+namespace microdns {
+
+// Writes one query log line plus a newline to stdout in a single call, then
+// flushes, so lines from different threads never interleave.
+void write_log_line(std::string_view line);
+
+// The DNS transport (spec §4.1): one epoll loop on its own thread serving UDP
+// and TCP on the same port. UDP datagrams are answered within the client's
+// size limit; TCP connections carry length-prefixed queries, may send several,
+// are closed when idle, and are capped in number (connections beyond the cap
+// are accepted and closed at once). All socket I/O is non-blocking.
+class DnsServer {
+public:
+    // Receives each query log line (spec §4.5), without the newline.
+    using LogSink = std::function<void(std::string_view line)>;
+
+    struct Options {
+        std::string bind_address = "0.0.0.0";
+        std::uint16_t port = 53; // 0 picks an ephemeral port
+        // Called on the DNS thread for every answered query; empty disables
+        // the query log.
+        LogSink log{};
+        std::chrono::milliseconds tcp_idle_timeout{10'000};
+        std::size_t max_tcp_connections = 256;
+    };
+
+    // Binds the sockets and starts serving `index` on a new thread. `index`
+    // must outlive the server. Fails if the address cannot be bound.
+    static std::expected<std::unique_ptr<DnsServer>, std::string> start(const RecordIndex& index,
+                                                                        Options options);
+
+    DnsServer(const DnsServer&) = delete;
+    DnsServer& operator=(const DnsServer&) = delete;
+
+    // Stops the server if it is still running.
+    ~DnsServer();
+
+    // The bound port for UDP and TCP (the real one when 0 was requested).
+    std::uint16_t port() const { return sockets_.port; }
+
+    // Signals the loop through its eventfd and joins the thread; every socket
+    // is closed afterwards. Safe to call more than once, from any thread other
+    // than the server's own.
+    void stop();
+
+private:
+    DnsServer(const RecordIndex& index, Options options, DnsSockets sockets, UniqueFd epoll,
+              UniqueFd wake);
+
+    void run();
+
+    const RecordIndex& index_;
+    Options options_;
+    DnsSockets sockets_;
+    UniqueFd epoll_;
+    UniqueFd wake_; // eventfd; written by stop()
+    std::thread thread_;
+};
+
+} // namespace microdns

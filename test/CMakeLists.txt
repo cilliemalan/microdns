@@ -23,6 +23,7 @@ add_executable(microdns_tests
     dns_record_test.cpp
     domain_name_test.cpp
     query_handler_test.cpp
+    query_log_test.cpp
     record_index_test.cpp
     record_json_test.cpp
     record_repository_test.cpp
@@ -37,6 +38,8 @@ target_link_libraries(microdns_tests PRIVATE microdns microdns_warnings GTest::g
 
 # End-to-end tests that start a server in-process and talk to it over sockets.
 add_executable(microdns_integration_tests
+    integration/dns_client.cpp
+    integration/dns_server_test.cpp
     integration/http_client.cpp
     integration/http_server_test.cpp
     integration/smoke_test.cpp

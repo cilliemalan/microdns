@@ -7,9 +7,12 @@ add_library(microdns STATIC
     src/dns_opt.cpp
     src/dns_question.cpp
     src/dns_record.cpp
+    src/dns_server.cpp
+    src/dns_socket.cpp
     src/domain_name.cpp
     src/http_server.cpp
     src/query_handler.cpp
+    src/query_log.cpp
     src/record.cpp
     src/record_index.cpp
     src/record_json.cpp

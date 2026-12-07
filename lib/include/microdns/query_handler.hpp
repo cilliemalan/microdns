@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -23,6 +24,19 @@ namespace microdns {
 std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQuery& query);
 
 enum class Transport { udp, tcp };
+
+// An encoded response plus what the query log needs to describe it (§4.5).
+struct HandledPacket {
+    std::vector<std::uint8_t> message;
+    std::optional<Question> question; // as received, when it was parsed
+    Rcode rcode = Rcode::noerror;
+    std::size_t answers = 0;          // answer records actually sent (0 if truncated)
+};
+
+// Like handle_packet, but also reports the question, RCODE and answer count.
+std::optional<HandledPacket> handle_query(const RecordIndex& index,
+                                          std::span<const std::uint8_t> packet,
+                                          Transport transport);
 
 // Parses a packet, answers it and encodes the response within the size limit
 // for the transport (spec §4.4): the client's UDP limit, or 65535 over TCP.
