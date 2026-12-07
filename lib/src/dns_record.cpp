@@ -1,0 +1,62 @@
+#include "microdns/dns_record.hpp"
+
+#include <algorithm>
+#include <span>
+#include <string>
+
+#include "microdns/dns_question.hpp"
+
+namespace microdns {
+
+namespace {
+
+struct RdataEncoder {
+    ByteWriter& writer;
+    NameCompressor& compressor;
+
+    void operator()(const Ipv4Address& address) const { writer.bytes(address.bytes()); }
+
+    void operator()(const Ipv6Address& address) const { writer.bytes(address.bytes()); }
+
+    void operator()(const CnameData& cname) const { compressor.encode(writer, cname.target); }
+
+    void operator()(const MxData& mx) const {
+        writer.u16(mx.preference);
+        if (mx.exchange.is_null()) {
+            compressor.encode(writer, WireName{});
+        } else {
+            compressor.encode(writer, mx.exchange.name());
+        }
+    }
+
+    void operator()(const TxtData& txt) const {
+        const std::string& text = txt.text();
+        std::size_t pos = 0;
+        do {
+            const std::size_t length = std::min(max_character_string, text.size() - pos);
+            writer.u8(static_cast<std::uint8_t>(length));
+            writer.bytes(std::span(reinterpret_cast<const std::uint8_t*>(text.data() + pos), length));
+            pos += length;
+        } while (pos < text.size());
+    }
+};
+
+} // namespace
+
+void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const RecordData& data) {
+    std::visit(RdataEncoder{writer, compressor}, data);
+}
+
+void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& owner,
+                            std::uint32_t ttl, const RecordData& data) {
+    compressor.encode(writer, owner);
+    writer.u16(type_code(record_type_of(data)));
+    writer.u16(class_in);
+    writer.u32(ttl);
+    const std::size_t length_offset = writer.size();
+    writer.u16(0);
+    encode_rdata(writer, compressor, data);
+    writer.patch_u16(length_offset, static_cast<std::uint16_t>(writer.size() - length_offset - 2));
+}
+
+} // namespace microdns

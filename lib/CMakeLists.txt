@@ -1,6 +1,7 @@
 add_library(microdns STATIC
     src/dns_header.cpp
     src/dns_question.cpp
+    src/dns_record.cpp
     src/domain_name.cpp
     src/record.cpp
     src/record_json.cpp
