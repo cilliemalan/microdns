@@ -1,4 +1,5 @@
 add_library(microdns STATIC
+    src/domain_name.cpp
     src/version.cpp
 )
 

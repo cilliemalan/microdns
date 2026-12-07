@@ -18,10 +18,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 1: Names (§2)
 
-- [ ] `DomainName` value type: parse from API text, normalise (lowercase, strip trailing dot), and validate labels (1–63 bytes, allowed characters) and total length (≤ 253). Reject the root name. Errors carry a human-readable message.
-- [ ] Wildcard handling: `*` only as the entire leftmost label; `is_wildcard()`; a parse mode that forbids wildcards (for CNAME targets and MX exchanges).
-- [ ] The special `.` (null MX) accepted only in a dedicated parse path for the MX exchange.
-- [ ] Ancestor helpers: label iteration, `parent()`, and "is descendant of", used by the resolver.
+- [x] `DomainName` value type: parse from API text, normalise (lowercase, strip trailing dot), and validate labels (1–63 bytes, allowed characters) and total length (≤ 253). Reject the root name. Errors carry a human-readable message.
+- [x] Wildcard handling: `*` only as the entire leftmost label; `is_wildcard()`; a parse mode that forbids wildcards (for CNAME targets and MX exchanges).
+- [x] The special `.` (null MX) accepted only in a dedicated parse path for the MX exchange.
+- [x] Ancestor helpers: label iteration, `parent()`, and "is descendant of", used by the resolver.
 
 ## Phase 2: Record model and JSON (§3)
 
