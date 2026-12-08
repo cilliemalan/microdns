@@ -80,6 +80,13 @@ protected:
         return ResourceRecord{wire(name), ttl, std::move(data)};
     }
 
+    Decision decide(std::string_view name, std::uint16_t type) {
+        return decide_question(index_.read(), zones_, wire(name), type, true);
+    }
+
+    static Decision forward(std::string_view name) { return Decision{Decision::Kind::forward, {}, wire(name)}; }
+    static Decision local(Answer answer) { return Decision{Decision::Kind::local, std::move(answer), {}}; }
+
     void zone(std::string_view name) { ASSERT_TRUE(zones_.add(ok(DomainName::parse(name)), ZoneSource::api)); }
 
     // The SOA of `zone`, as a record named `name`.
@@ -453,4 +460,94 @@ TEST_F(AnswerTest, SoaQueryAtAZoneApexWithACnameAnswersTheSoa) {
     EXPECT_EQ(ask("dev.test", SOA), (Answer{Rcode::noerror, {soa("dev.test")}, {}}));
     EXPECT_EQ(ask("dev.test", A).records,
               (std::vector{rr("dev.test", 300, cname("api.test")), rr("api.test", 300, a("192.0.2.1"))}));
+}
+
+TEST_F(AnswerTest, WithoutAnUpstreamTheDecisionIsAlwaysLocal) {
+    zone("dev.test");
+    add("alias.test", cname("missing.example"));
+    for (const auto* name : {"alias.test", "other.example", "x.dev.test", ""}) {
+        const Decision decision = decide_question(index_.read(), zones_, wire(name), A, false);
+        EXPECT_EQ(decision.kind, Decision::Kind::local) << name;
+        EXPECT_EQ(decision.answer, ask(name, A)) << name;
+    }
+}
+
+TEST_F(AnswerTest, UnknownNamesOutsideEveryZoneAreForwarded) {
+    add("api.test", a("192.0.2.1"));
+    EXPECT_EQ(decide("example.com", A), forward("example.com"));
+    EXPECT_EQ(decide("Other.Test", AAAA), forward("Other.Test"));
+    EXPECT_EQ(decide("x.api.test", A), forward("x.api.test"));
+    EXPECT_EQ(decide("example.com", qtype_any), forward("example.com"));
+    EXPECT_EQ(decide("example.com", CNAME), forward("example.com"));
+}
+
+TEST_F(AnswerTest, TheRootIsForwardedWhenNothingIsStored) { EXPECT_EQ(decide("", 2), forward("")); }
+
+TEST_F(AnswerTest, LocalNamesAreNotForwarded) {
+    add("api.test", a("192.0.2.1"));
+    add("a.b.test", a("192.0.2.2"));
+    add("*.wild.test", a("192.0.2.3"));
+    EXPECT_EQ(decide("api.test", A), local({Rcode::noerror, {rr("api.test", 300, a("192.0.2.1"))}, {}}));
+    EXPECT_EQ(decide("api.test", AAAA), local({Rcode::noerror, {}, {}})); // NODATA
+    EXPECT_EQ(decide("b.test", A), local({Rcode::noerror, {}, {}}));      // empty non-terminal
+    EXPECT_EQ(decide("x.wild.test", A), local({Rcode::noerror, {rr("x.wild.test", 300, a("192.0.2.3"))}, {}}));
+    EXPECT_EQ(decide("", 2), local({Rcode::noerror, {}, {}})); // the root, above stored names
+}
+
+TEST_F(AnswerTest, NamesInsideAZoneAreNotForwarded) {
+    zone("dev.test");
+    EXPECT_EQ(decide("dev.test", A), local({Rcode::noerror, {}, {soa("dev.test")}}));
+    EXPECT_EQ(decide("x.dev.test", A), local({Rcode::nxdomain, {}, {soa("dev.test")}}));
+    EXPECT_EQ(decide("dev.test", SOA), local({Rcode::noerror, {soa("dev.test")}, {}}));
+    // A zone keeps only its own name and the names below it local, not its parent.
+    EXPECT_EQ(decide("test", A), forward("test"));
+    EXPECT_EQ(decide("other.test", A), forward("other.test"));
+}
+
+TEST_F(AnswerTest, CnameToAnUnknownNameForwardsTheTarget) {
+    add("alias.test", cname("mid.test"));
+    add("mid.test", cname("www.example.com"));
+    const Decision decision = decide("Alias.test", AAAA);
+    EXPECT_EQ(decision.kind, Decision::Kind::forward_target);
+    EXPECT_EQ(decision.target, wire("www.example.com"));
+    EXPECT_EQ(decision.answer,
+              (Answer{Rcode::noerror,
+                      {rr("Alias.test", 300, cname("mid.test")), rr("mid.test", 300, cname("www.example.com"))},
+                      {}}));
+}
+
+TEST_F(AnswerTest, CnameIntoAZoneOrToALocalNameIsNotForwarded) {
+    zone("dev.test");
+    add("alias.test", cname("missing.dev.test"));
+    add("other.test", cname("api.test"));
+    add("api.test", a("192.0.2.1"));
+    EXPECT_EQ(decide("alias.test", A),
+              local({Rcode::nxdomain, {rr("alias.test", 300, cname("missing.dev.test"))}, {soa("dev.test")}}));
+    EXPECT_EQ(decide("other.test", AAAA), local({Rcode::noerror, {rr("other.test", 300, cname("api.test"))}, {}}));
+}
+
+TEST_F(AnswerTest, FailedCnameChainsAreNotForwarded) {
+    add("loop.test", cname("loop.test"));
+    EXPECT_EQ(decide("loop.test", A).kind, Decision::Kind::local);
+    EXPECT_EQ(decide("loop.test", A).answer.rcode, Rcode::servfail);
+    for (int i = 0; i < 9; ++i) {
+        add("c" + std::to_string(i) + ".test", cname("c" + std::to_string(i + 1) + ".test"));
+    }
+    // c0 -> ... -> c9 is nine CNAMEs: SERVFAIL before c9.test is looked up,
+    // so its absence does not lead to a forward.
+    const Decision nine = decide("c0.test", A);
+    EXPECT_EQ(nine.kind, Decision::Kind::local);
+    EXPECT_EQ(nine.answer.rcode, Rcode::servfail);
+    // Eight CNAMEs (local ones only) end at c9.test, which is forwarded.
+    const Decision eight = decide("c1.test", A);
+    EXPECT_EQ(eight.kind, Decision::Kind::forward_target);
+    EXPECT_EQ(eight.target, wire("c9.test"));
+    EXPECT_EQ(eight.answer.records.size(), 8u);
+}
+
+TEST_F(AnswerTest, CnameAndAnyQueriesForAnAliasAreLocal) {
+    add("alias.test", cname("www.example.com"));
+    const Answer chain{Rcode::noerror, {rr("alias.test", 300, cname("www.example.com"))}, {}};
+    EXPECT_EQ(decide("alias.test", CNAME), local(chain));
+    EXPECT_EQ(decide("alias.test", qtype_any), local(chain));
 }

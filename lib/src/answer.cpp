@@ -142,7 +142,13 @@ SoaData zone_soa(const DomainName& zone) {
 
 Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, const WireName& qname,
                        std::uint16_t qtype) {
-    Answer answer;
+    return decide_question(index, zones, qname, qtype, false).answer;
+}
+
+Decision decide_question(const RecordIndex::Reader& index, const ZoneSet& zones, const WireName& qname,
+                         std::uint16_t qtype, bool forwarding) {
+    Decision decision;
+    Answer& answer = decision.answer;
     const bool follow_cnames = qtype != type_code(RecordType::CNAME) && qtype != qtype_any;
 
     WireName current = qname;
@@ -154,7 +160,6 @@ Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, c
         if (auto zone = enclosing_zone(zones, current)) {
             answer.authority.push_back(ResourceRecord{WireName::from(*zone), soa_ttl, zone_soa(*zone)});
         }
-        return answer;
     };
     // The zone's SOA in the answer, named as `current` is spelled.
     auto apex_soa = [&] {
@@ -164,20 +169,27 @@ Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, c
     while (true) {
         const Match match = lookup(index, zones, current);
         if (match.kind == Match::Kind::nxdomain) {
+            if (forwarding && !enclosing_zone(zones, current)) {
+                decision.kind = cnames == 0 ? Decision::Kind::forward : Decision::Kind::forward_target;
+                decision.target = std::move(current);
+                return decision;
+            }
             answer.rcode = Rcode::nxdomain;
-            return negative();
+            negative();
+            return decision;
         }
         const bool apex = is_zone(zones, current);
         if (apex && qtype == type_soa) {
             apex_soa();
-            return answer;
+            return decision;
         }
         if (match.kind == Match::Kind::nodata) {
             if (apex && qtype == qtype_any) {
                 apex_soa();
-                return answer;
+                return decision;
             }
-            return negative();
+            negative();
+            return decision;
         }
 
         const auto& types = *match.types;
@@ -185,7 +197,7 @@ Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, c
             if (auto it = types.find(RecordType::CNAME); it != types.end() && !it->second.empty()) {
                 if (cnames == max_cname_chain) {
                     answer.rcode = Rcode::servfail;
-                    return answer;
+                    return decision;
                 }
                 append_set(answer.records, current, it->second);
                 ++cnames;
@@ -193,7 +205,7 @@ Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, c
                 current = WireName::from(std::get<CnameData>(it->second.front()->data).target);
                 if (!visited.insert(loop_key(current)).second) {
                     answer.rcode = Rcode::servfail;
-                    return answer;
+                    return decision;
                 }
                 continue;
             }
@@ -213,9 +225,9 @@ Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, c
             }
         }
         if (answer.records.size() == before) {
-            return negative();
+            negative();
         }
-        return answer;
+        return decision;
     }
 }
 
