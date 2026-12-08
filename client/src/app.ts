@@ -78,16 +78,18 @@ function showKeyForm(main: HTMLElement): void {
   `
   const form = main.querySelector("form")!
   const field = form.querySelector("ui-field")!
+  const input = form.querySelector("ui-password-input")!
   const error = form.querySelector("ui-field-error")!
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault()
-    if (!form.checkValidity()) {
+    const key = input.value.trim()
+    if (!key) {
       field.invalid = true
       error.textContent = "Enter the API key."
       return
     }
-    setApiKey(String(new FormData(form).get("key")))
+    setApiKey(key)
     try {
       await getZones()
       void show(main)
@@ -102,12 +104,14 @@ function showKeyForm(main: HTMLElement): void {
     }
   })
 
-  form.addEventListener("input", () => {
+  input.addEventListener("valuechange", () => {
     field.invalid = undefined
     error.textContent = ""
   })
 
-  form.querySelector("input")!.focus()
+  // Focusing before ui-field has connected its control drops the control's
+  // valuechange events in jsdom; one task later it has.
+  setTimeout(() => form.querySelector("input")!.focus())
 }
 
 function showError(main: HTMLElement, error: unknown): void {

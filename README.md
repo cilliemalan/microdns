@@ -113,6 +113,7 @@ calls to `http://localhost:8080` (set `MICRODNS_API` to change that):
 cd client
 pnpm install
 pnpm dev
+pnpm test    # Vitest in jsdom
 ```
 
 ## API

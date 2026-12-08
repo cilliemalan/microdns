@@ -45,6 +45,9 @@ jobs:
       - name: Integration tests
         run: ./build/debug/microdns_integration_tests
 
+      - name: Client tests
+        run: pnpm --dir client test
+
   docker:
     name: Docker build
     runs-on: ubuntu-24.04
