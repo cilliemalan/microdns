@@ -75,7 +75,8 @@ class Loop {
 public:
     Loop(const RecordIndex& index, const DnsServer::Options& options, int epoll, int wake, int udp,
          int tcp)
-        : index_(index), options_(options), epoll_(epoll), wake_(wake), udp_(udp), tcp_(tcp),
+        : index_(index), zones_(options.zones != nullptr ? *options.zones : no_zones()),
+          options_(options), epoll_(epoll), wake_(wake), udp_(udp), tcp_(tcp),
           buffer_(max_message_size) {}
 
     void run() {
@@ -148,7 +149,7 @@ private:
             const auto local = arrival_address(message, client.ss_family);
             try {
                 auto handled = handle_query(
-                    index_, std::span(buffer_.data(), static_cast<std::size_t>(received)),
+                    index_, zones_, std::span(buffer_.data(), static_cast<std::size_t>(received)),
                     Transport::udp);
                 if (!handled) {
                     continue;
@@ -324,7 +325,7 @@ private:
             const std::span query(in.data() + consumed + 2, length);
             consumed += 2 + length;
             try {
-                auto handled = handle_query(index_, query, Transport::tcp);
+                auto handled = handle_query(index_, zones_, query, Transport::tcp);
                 if (!handled) {
                     continue;
                 }
@@ -416,7 +417,14 @@ private:
         }
     }
 
+    // The zone set used when the options carry none.
+    static const ZoneSet& no_zones() {
+        static const ZoneSet empty;
+        return empty;
+    }
+
     const RecordIndex& index_;
+    const ZoneSet& zones_;
     const DnsServer::Options& options_;
     int epoll_;
     int wake_;

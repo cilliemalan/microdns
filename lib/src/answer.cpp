@@ -6,6 +6,7 @@
 #include <string>
 
 #include "microdns/dns_question.hpp"
+#include "microdns/dns_record.hpp"
 
 namespace microdns {
 
@@ -28,7 +29,40 @@ bool exists(const RecordIndex::Reader& index, const DomainName& name) {
     return index.records_at(name) != nullptr || index.has_descendants(name);
 }
 
-Match lookup(const RecordIndex::Reader& index, const WireName& name) {
+// True if the name is a zone's own name.
+bool is_zone(const ZoneSet& zones, const WireName& name) {
+    if (zones.empty() || name.is_root()) {
+        return false;
+    }
+    auto domain = name.to_domain_name();
+    return domain && zones.find(*domain).has_value();
+}
+
+// The closest zone at or above the name, or nullopt outside every zone.
+std::optional<DomainName> enclosing_zone(const ZoneSet& zones, const WireName& name) {
+    if (zones.empty()) {
+        return std::nullopt;
+    }
+    for (std::size_t first = 0; first < name.labels.size(); ++first) {
+        auto domain = suffix(name, first).to_domain_name();
+        if (domain && zones.find(*domain)) {
+            return std::move(*domain);
+        }
+    }
+    return std::nullopt;
+}
+
+// `<label>.<zone>`, or the zone itself when that would be too long.
+WireName prefixed(const std::string& label, const DomainName& zone) {
+    WireName name = WireName::from(zone);
+    if (name.wire_length() + 1 + label.size() > WireName::max_wire_length) {
+        return name;
+    }
+    name.labels.insert(name.labels.begin(), label);
+    return name;
+}
+
+Match lookup(const RecordIndex::Reader& index, const ZoneSet& zones, const WireName& name) {
     if (name.is_root()) {
         // Every stored name lies below the root.
         return {index.size() > 0 ? Match::Kind::nodata : Match::Kind::nxdomain, nullptr};
@@ -39,13 +73,13 @@ Match lookup(const RecordIndex::Reader& index, const WireName& name) {
         if (const auto* types = index.records_at(*exact)) {
             return {Match::Kind::found, types};
         }
-        if (index.has_descendants(*exact)) {
+        if (index.has_descendants(*exact) || (!zones.empty() && zones.find(*exact))) {
             return {Match::Kind::nodata, nullptr};
         }
     }
     for (std::size_t first = 1; first < name.labels.size(); ++first) {
         auto encloser = suffix(name, first).to_domain_name();
-        if (!encloser || !exists(index, *encloser)) {
+        if (!encloser || (!exists(index, *encloser) && (zones.empty() || !zones.find(*encloser)))) {
             continue;
         }
         // The closest encloser: only its own wildcard can apply.
@@ -72,7 +106,10 @@ void append_set(std::vector<ResourceRecord>& out, const WireName& name, const Re
     const std::size_t start = out.size();
     for (const Record* record : set) {
         const bool seen = std::any_of(out.begin() + static_cast<std::ptrdiff_t>(start), out.end(),
-                                      [&](const ResourceRecord& rr) { return rr.data == record->data; });
+                                      [&](const ResourceRecord& rr) {
+                                          const auto* data = std::get_if<RecordData>(&rr.data);
+                                          return data && *data == record->data;
+                                      });
         if (!seen) {
             out.push_back(ResourceRecord{name, ttl, record->data});
         }
@@ -93,7 +130,18 @@ std::string loop_key(const WireName& name) {
 
 } // namespace
 
-Answer answer_question(const RecordIndex::Reader& index, const WireName& qname, std::uint16_t qtype) {
+SoaData zone_soa(const DomainName& zone) {
+    return SoaData{.mname = prefixed("ns", zone),
+                   .rname = prefixed("hostmaster", zone),
+                   .serial = 1,
+                   .refresh = 3600,
+                   .retry = 600,
+                   .expire = 86400,
+                   .minimum = 0};
+}
+
+Answer answer_question(const RecordIndex::Reader& index, const ZoneSet& zones, const WireName& qname,
+                       std::uint16_t qtype) {
     Answer answer;
     const bool follow_cnames = qtype != type_code(RecordType::CNAME) && qtype != qtype_any;
 
@@ -101,14 +149,35 @@ Answer answer_question(const RecordIndex::Reader& index, const WireName& qname, 
     std::set<std::string> visited{loop_key(current)};
     std::size_t cnames = 0;
 
+    // A negative answer at `current`: the enclosing zone's SOA, if any.
+    auto negative = [&] {
+        if (auto zone = enclosing_zone(zones, current)) {
+            answer.authority.push_back(ResourceRecord{WireName::from(*zone), soa_ttl, zone_soa(*zone)});
+        }
+        return answer;
+    };
+    // The zone's SOA in the answer, named as `current` is spelled.
+    auto apex_soa = [&] {
+        answer.records.push_back(ResourceRecord{current, soa_ttl, zone_soa(*current.to_domain_name())});
+    };
+
     while (true) {
-        const Match match = lookup(index, current);
+        const Match match = lookup(index, zones, current);
         if (match.kind == Match::Kind::nxdomain) {
             answer.rcode = Rcode::nxdomain;
+            return negative();
+        }
+        const bool apex = is_zone(zones, current);
+        if (apex && qtype == type_soa) {
+            apex_soa();
             return answer;
         }
         if (match.kind == Match::Kind::nodata) {
-            return answer;
+            if (apex && qtype == qtype_any) {
+                apex_soa();
+                return answer;
+            }
+            return negative();
         }
 
         const auto& types = *match.types;
@@ -130,14 +199,21 @@ Answer answer_question(const RecordIndex::Reader& index, const WireName& qname, 
             }
         }
 
+        const std::size_t before = answer.records.size();
         if (qtype == qtype_any) {
             for (const auto& [type, set] : types) {
                 append_set(answer.records, current, set);
+            }
+            if (apex) {
+                apex_soa();
             }
         } else if (auto type = record_type_from_code(qtype)) {
             if (auto it = types.find(*type); it != types.end()) {
                 append_set(answer.records, current, it->second);
             }
+        }
+        if (answer.records.size() == before) {
+            return negative();
         }
         return answer;
     }

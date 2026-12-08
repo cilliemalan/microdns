@@ -624,6 +624,70 @@ TEST_F(EndToEndTest, ZonesThroughTheApiSurviveARestart) {
     std::filesystem::remove_all(dir);
 }
 
+TEST_F(EndToEndTest, ZonesAnswerWithASynthesizedSoa) {
+    start(std::nullopt, std::nullopt, Config::default_query_log_size, {*DomainName::parse("internal")});
+    EXPECT_EQ(api("PUT", "/zones/dev.test").status, 201);
+    add({{"name", "api.dev.test"}, {"type", "A"}, {"address", "192.0.2.5"}});
+    constexpr std::uint16_t SOA = 6;
+    const Bytes soa_rdata{2,   'n', 's', 0xc0, 12, // ns.<zone>, pointing at the question name
+                          10,  'h', 'o', 's',  't', 'm', 'a', 's', 't', 'e', 'r', 0xc0, 12,
+                          0,   0,   0,   1,         // SERIAL
+                          0,   0,   0x0e, 0x10,     // REFRESH 3600
+                          0,   0,   0x02, 0x58,     // RETRY 600
+                          0,   1,   0x51, 0x80,     // EXPIRE 86400
+                          0,   0,   0,   0};        // MINIMUM
+
+    for (auto transport : {Transport::udp, Transport::tcp}) {
+        // SOA at the zone's own name.
+        auto apex = query(transport, "dev.test", SOA);
+        ASSERT_TRUE(apex);
+        EXPECT_EQ(apex->header.rcode, NOERROR);
+        EXPECT_TRUE(apex->header.aa);
+        ASSERT_EQ(apex->answers.size(), 1u);
+        EXPECT_EQ(apex->answers[0].type, SOA);
+        EXPECT_EQ(apex->answers[0].ttl, 0u);
+        EXPECT_EQ(apex->answers[0].rdata, soa_rdata);
+        EXPECT_TRUE(apex->authority.empty());
+
+        // NXDOMAIN inside the zone carries the SOA in the authority section.
+        auto missing = query(transport, "missing.dev.test", A);
+        ASSERT_TRUE(missing);
+        EXPECT_EQ(missing->header.rcode, NXDOMAIN);
+        EXPECT_TRUE(missing->answers.empty());
+        ASSERT_EQ(missing->authority.size(), 1u);
+        EXPECT_EQ(missing->authority[0].name, "dev.test");
+        EXPECT_EQ(missing->authority[0].type, SOA);
+
+        // NODATA too.
+        auto nodata = query(transport, "api.dev.test", AAAA);
+        ASSERT_TRUE(nodata);
+        EXPECT_EQ(nodata->header.rcode, NOERROR);
+        ASSERT_EQ(nodata->authority.size(), 1u);
+        EXPECT_EQ(nodata->authority[0].name, "dev.test");
+
+        // A config zone works the same.
+        auto internal = query(transport, "x.internal", A);
+        ASSERT_TRUE(internal);
+        EXPECT_EQ(internal->header.rcode, NXDOMAIN);
+        ASSERT_EQ(internal->authority.size(), 1u);
+        EXPECT_EQ(internal->authority[0].name, "internal");
+
+        // Outside every zone: no authority, as in v1.
+        auto outside = query(transport, "missing.example", A);
+        ASSERT_TRUE(outside);
+        EXPECT_EQ(outside->header.rcode, NXDOMAIN);
+        EXPECT_TRUE(outside->authority.empty());
+    }
+
+    // Deleting the zone takes effect at once.
+    EXPECT_EQ(api("DELETE", "/zones/dev.test").status, 204);
+    auto after = query(Transport::udp, "dev.test", SOA);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->header.rcode, NOERROR); // an empty non-terminal now
+    EXPECT_TRUE(after->answers.empty());
+    EXPECT_TRUE(after->authority.empty());
+}
+
 // ---------------------------------------------------------------------------
 // Error responses
 

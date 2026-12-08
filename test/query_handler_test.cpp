@@ -75,9 +75,10 @@ protected:
         EXPECT_TRUE(index_.insert(std::move(r)));
     }
 
-    std::optional<Response> respond_to(const Bytes& packet) { return respond(index_.read(), parse_query(packet)); }
+    std::optional<Response> respond_to(const Bytes& packet) { return respond(index_.read(), zones_, parse_query(packet)); }
 
     RecordIndex index_;
+    ZoneSet zones_;
     int next_id_ = 0;
 };
 
@@ -93,7 +94,7 @@ TEST_F(QueryHandlerTest, AnswersAQuery) {
     EXPECT_EQ(response->rcode, Rcode::noerror);
     EXPECT_EQ(response->question, (Question{api_test, A, class_in}));
     ASSERT_EQ(response->answers.size(), 1u);
-    EXPECT_EQ(response->answers[0].data, RecordData{ok(Ipv4Address::parse("192.0.2.1"))});
+    EXPECT_EQ(response->answers[0].data, ResponseData{RecordData{ok(Ipv4Address::parse("192.0.2.1"))}});
     EXPECT_FALSE(response->edns);
 }
 
@@ -158,7 +159,7 @@ TEST_F(QueryHandlerTest, BadversForEdnsVersionAboveZero) {
 }
 
 TEST_F(QueryHandlerTest, HandlePacketEncodesTheResponse) {
-    const auto message = handle_packet(index_, make_query(api_test, A), Transport::udp);
+    const auto message = handle_packet(index_, zones_, make_query(api_test, A), Transport::udp);
     ASSERT_TRUE(message);
     const Header header = header_of(*message);
     EXPECT_EQ(header.id, 0xbeef);
@@ -173,26 +174,26 @@ TEST_F(QueryHandlerTest, HandlePacketEncodesTheResponse) {
 TEST_F(QueryHandlerTest, HandlePacketDropsResponses) {
     Bytes packet = make_query(api_test, A);
     packet[2] |= 0x80;
-    EXPECT_FALSE(handle_packet(index_, packet, Transport::udp));
+    EXPECT_FALSE(handle_packet(index_, zones_, packet, Transport::udp));
 }
 
 TEST_F(QueryHandlerTest, UdpWithoutEdnsTruncatesAt512Bytes) {
     // 40 A records: about 12 + 14 + 40 * 16 bytes, over 512 but under 1232.
-    const auto udp = handle_packet(index_, make_query(big_test, A), Transport::udp);
+    const auto udp = handle_packet(index_, zones_, make_query(big_test, A), Transport::udp);
     ASSERT_TRUE(udp);
     EXPECT_LE(udp->size(), 512u);
     EXPECT_TRUE(header_of(*udp).tc);
     EXPECT_EQ(header_of(*udp).ancount, 0);
     EXPECT_EQ(header_of(*udp).qdcount, 1);
 
-    const auto tcp = handle_packet(index_, make_query(big_test, A), Transport::tcp);
+    const auto tcp = handle_packet(index_, zones_, make_query(big_test, A), Transport::tcp);
     ASSERT_TRUE(tcp);
     EXPECT_FALSE(header_of(*tcp).tc);
     EXPECT_EQ(header_of(*tcp).ancount, 40);
 }
 
 TEST_F(QueryHandlerTest, UdpWithEdnsUsesTheClientLimit) {
-    const auto message = handle_packet(index_, make_query(big_test, A, {.edns_payload = 1232}), Transport::udp);
+    const auto message = handle_packet(index_, zones_, make_query(big_test, A, {.edns_payload = 1232}), Transport::udp);
     ASSERT_TRUE(message);
     EXPECT_FALSE(header_of(*message).tc);
     EXPECT_EQ(header_of(*message).ancount, 40);
@@ -200,35 +201,51 @@ TEST_F(QueryHandlerTest, UdpWithEdnsUsesTheClientLimit) {
 }
 
 TEST_F(QueryHandlerTest, HandleQueryReportsQuestionRcodeAndAnswers) {
-    const auto handled = handle_query(index_, make_query(api_test, A), Transport::udp);
+    const auto handled = handle_query(index_, zones_, make_query(api_test, A), Transport::udp);
     ASSERT_TRUE(handled);
     ASSERT_TRUE(handled->question);
     EXPECT_EQ(handled->question->name, api_test);
     EXPECT_EQ(handled->question->type, A);
     EXPECT_EQ(handled->rcode, Rcode::noerror);
     EXPECT_EQ(handled->answers, 1u);
-    EXPECT_EQ(handled->message, *handle_packet(index_, make_query(api_test, A), Transport::udp));
+    EXPECT_EQ(handled->message, *handle_packet(index_, zones_, make_query(api_test, A), Transport::udp));
 }
 
 TEST_F(QueryHandlerTest, HandleQueryCountsNoAnswersWhenTruncated) {
-    const auto udp = handle_query(index_, make_query(big_test, A), Transport::udp);
+    const auto udp = handle_query(index_, zones_, make_query(big_test, A), Transport::udp);
     ASSERT_TRUE(udp);
     EXPECT_EQ(udp->answers, 0u);
-    const auto tcp = handle_query(index_, make_query(big_test, A), Transport::tcp);
+    const auto tcp = handle_query(index_, zones_, make_query(big_test, A), Transport::tcp);
     ASSERT_TRUE(tcp);
     EXPECT_EQ(tcp->answers, 40u);
 }
 
 TEST_F(QueryHandlerTest, HandleQueryReportsNxdomainAndFormerr) {
-    const auto nx = handle_query(index_, make_query(WireName{{"nope", "test"}}, A), Transport::udp);
+    const auto nx = handle_query(index_, zones_, make_query(WireName{{"nope", "test"}}, A), Transport::udp);
     ASSERT_TRUE(nx);
     EXPECT_EQ(nx->rcode, Rcode::nxdomain);
     EXPECT_EQ(nx->answers, 0u);
 
     Bytes packet = make_query(api_test, A);
     packet.resize(14); // header plus a truncated question
-    const auto formerr = handle_query(index_, packet, Transport::udp);
+    const auto formerr = handle_query(index_, zones_, packet, Transport::udp);
     ASSERT_TRUE(formerr);
     EXPECT_EQ(formerr->rcode, Rcode::formerr);
     EXPECT_FALSE(formerr->question);
+}
+
+TEST_F(QueryHandlerTest, NegativeAnswerInsideAZoneCarriesTheSoaInAuthority) {
+    ASSERT_TRUE(zones_.add(ok(DomainName::parse("test")), ZoneSource::api));
+    const auto response = respond_to(make_query(WireName{{"nope", "test"}}, A));
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response->rcode, Rcode::nxdomain);
+    EXPECT_TRUE(response->aa);
+    EXPECT_TRUE(response->answers.empty());
+    ASSERT_EQ(response->authority.size(), 1u);
+    EXPECT_EQ(response->authority[0].name, (WireName{{"test"}}));
+    EXPECT_TRUE(std::holds_alternative<SoaData>(response->authority[0].data));
+
+    const auto message = handle_packet(index_, zones_, make_query(WireName{{"nope", "test"}}, A), Transport::udp);
+    ASSERT_TRUE(message);
+    EXPECT_EQ(header_of(*message).nscount, 1);
 }

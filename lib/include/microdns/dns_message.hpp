@@ -11,6 +11,7 @@
 #include "microdns/dns_header.hpp"
 #include "microdns/dns_opt.hpp"
 #include "microdns/dns_question.hpp"
+#include "microdns/dns_record.hpp"
 #include "microdns/record.hpp"
 #include "microdns/wire_name.hpp"
 
@@ -47,12 +48,12 @@ using ParsedQuery = std::variant<Query, DropPacket, FormatError>;
 // than the OPT are skipped. Bytes after the last section are ignored.
 ParsedQuery parse_query(std::span<const std::uint8_t> packet);
 
-// One answer record. The owner is a WireName so answers can be named exactly
-// as the query spelled them.
+// One answer or authority record. The owner is a WireName so answers can be
+// named exactly as the query spelled them.
 struct ResourceRecord {
     WireName name;
     std::uint32_t ttl = 0;
-    RecordData data;
+    ResponseData data;
 
     friend bool operator==(const ResourceRecord&, const ResourceRecord&) = default;
 };
@@ -66,6 +67,7 @@ struct Response {
     Rcode rcode = Rcode::noerror;
     std::optional<Question> question;
     std::vector<ResourceRecord> answers;
+    std::vector<ResourceRecord> authority;
     bool edns = false; // append an OPT record; forced on for extended RCODEs
 };
 
@@ -73,8 +75,8 @@ struct Response {
 inline constexpr std::size_t max_message_size = 65535;
 
 // Encodes a response with name compression. If it would exceed `size_limit`
-// bytes it is re-encoded with TC set, the question kept and the answer
-// section emptied (§4.4). The low four RCODE bits go in the header and the
+// bytes it is re-encoded with TC set, the question kept and the answer and
+// authority sections emptied (§4.4). The low four RCODE bits go in the header and the
 // rest in the OPT record.
 std::vector<std::uint8_t> encode_response(const Response& response,
                                           std::size_t size_limit = max_message_size);

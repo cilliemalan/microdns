@@ -50,10 +50,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Zone set shared with the DNS thread: API zones plus config zones, with an enclosing-zone lookup.
 - [x] `MICRODNS_ZONES` parsing and validation; startup log lists zones.
 - [x] API: `PUT /zones/{name}`, `GET /zones`, `DELETE /zones/{name}` (409 for config zones).
-- [ ] `Response` gains an authority section; encoding and truncation handle it.
-- [ ] Synthesized SOA: in negative answers inside a zone, and as the answer to SOA and ANY queries at a zone's own name.
-- [ ] Answer logic: a zone's own name always exists; the wildcard closest-encloser search honours it.
-- [ ] Unit tests for nested zones, and for names outside every zone behaving as in v1.
+- [x] `Response` gains an authority section; encoding and truncation handle it.
+- [x] Synthesized SOA: in negative answers inside a zone, and as the answer to SOA and ANY queries at a zone's own name.
+- [x] Answer logic: a zone's own name always exists; the wildcard closest-encloser search honours it.
+- [x] Unit tests for nested zones, and for names outside every zone behaving as in v1.
 
 ## Phase 7: Forwarding (§5, §6)
 

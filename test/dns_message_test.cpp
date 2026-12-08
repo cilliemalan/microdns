@@ -270,3 +270,49 @@ TEST(EncodeResponse, TruncatesLongTxtRecords) {
     EXPECT_TRUE(header_of(microdns::encode_response(response, 512)).tc);
     EXPECT_FALSE(header_of(microdns::encode_response(response)).tc);
 }
+
+namespace {
+
+ResourceRecord test_soa() {
+    return {WireName{{"test"}}, 0,
+            microdns::SoaData{WireName{{"ns", "test"}}, WireName{{"hostmaster", "test"}}, 1, 3600, 600, 86400, 0}};
+}
+
+} // namespace
+
+TEST(EncodeResponse, EncodesTheAuthoritySectionAfterTheAnswers) {
+    Response response = a_response(1);
+    response.authority.push_back(test_soa());
+    const Bytes message = microdns::encode_response(response);
+    const Header header = header_of(message);
+    EXPECT_EQ(header.ancount, 1);
+    EXPECT_EQ(header.nscount, 1);
+
+    ByteReader reader(message);
+    ASSERT_TRUE(microdns::decode_header(reader));
+    ASSERT_TRUE(microdns::decode_question(reader));
+    ASSERT_TRUE(microdns::decode_name(reader));
+    ASSERT_TRUE(reader.skip(8));
+    ASSERT_TRUE(reader.skip(reader.u16().value()));
+    EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"test"}}));
+    EXPECT_EQ(reader.u16(), microdns::type_soa);
+}
+
+TEST(EncodeResponse, TruncationEmptiesTheAuthoritySection) {
+    Response response = a_response(40);
+    response.authority.push_back(test_soa());
+    const Bytes truncated = microdns::encode_response(response, 512);
+    const Header header = header_of(truncated);
+    EXPECT_TRUE(header.tc);
+    EXPECT_EQ(header.ancount, 0);
+    EXPECT_EQ(header.nscount, 0);
+    EXPECT_EQ(truncated.size(), 12u + 14u);
+}
+
+TEST(EncodeResponse, AnAuthorityRecordCanPushAResponseOverTheLimit) {
+    Response response = a_response(0);
+    response.authority.push_back(test_soa());
+    const Bytes full = microdns::encode_response(response);
+    EXPECT_FALSE(header_of(full).tc);
+    EXPECT_TRUE(header_of(microdns::encode_response(response, full.size() - 1)).tc);
+}

@@ -35,6 +35,7 @@ std::expected<RawRecord, std::string> read_record(ByteReader& reader) {
 std::vector<std::uint8_t> encode(const Response& response, bool truncated) {
     const bool with_opt = response.edns || static_cast<std::uint16_t>(response.rcode) > 0x0f;
     const auto answers = truncated ? std::size_t{0} : response.answers.size();
+    const auto authority = truncated ? std::size_t{0} : response.authority.size();
 
     Header header;
     header.id = response.id;
@@ -46,6 +47,7 @@ std::vector<std::uint8_t> encode(const Response& response, bool truncated) {
     header.rcode = static_cast<std::uint8_t>(static_cast<std::uint16_t>(response.rcode) & 0x0f);
     header.qdcount = response.question ? 1 : 0;
     header.ancount = static_cast<std::uint16_t>(answers);
+    header.nscount = static_cast<std::uint16_t>(authority);
     header.arcount = with_opt ? 1 : 0;
 
     ByteWriter writer;
@@ -56,6 +58,10 @@ std::vector<std::uint8_t> encode(const Response& response, bool truncated) {
     }
     for (std::size_t i = 0; i < answers; ++i) {
         const ResourceRecord& record = response.answers[i];
+        encode_resource_record(writer, compressor, record.name, record.ttl, record.data);
+    }
+    for (std::size_t i = 0; i < authority; ++i) {
+        const ResourceRecord& record = response.authority[i];
         encode_resource_record(writer, compressor, record.name, record.ttl, record.data);
     }
     if (with_opt) {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <variant>
 
 #include "microdns/dns_question.hpp"
 
@@ -57,15 +59,34 @@ void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const RecordDa
     std::visit(RdataEncoder{writer, compressor}, data);
 }
 
+void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const SoaData& data) {
+    compressor.encode(writer, data.mname);
+    compressor.encode(writer, data.rname);
+    writer.u32(data.serial);
+    writer.u32(data.refresh);
+    writer.u32(data.retry);
+    writer.u32(data.expire);
+    writer.u32(data.minimum);
+}
+
 void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& name,
-                            std::uint32_t ttl, const RecordData& data) {
+                            std::uint32_t ttl, const ResponseData& data) {
     compressor.encode(writer, name);
-    writer.u16(type_code(record_type_of(data)));
+    const std::uint16_t type = std::visit(
+        [](const auto& d) -> std::uint16_t {
+            if constexpr (std::is_same_v<std::decay_t<decltype(d)>, SoaData>) {
+                return type_soa;
+            } else {
+                return type_code(record_type_of(d));
+            }
+        },
+        data);
+    writer.u16(type);
     writer.u16(class_in);
     writer.u32(ttl);
     const std::size_t length_offset = writer.size();
     writer.u16(0);
-    encode_rdata(writer, compressor, data);
+    std::visit([&](const auto& d) { encode_rdata(writer, compressor, d); }, data);
     writer.patch_u16(length_offset, static_cast<std::uint16_t>(writer.size() - length_offset - 2));
 }
 

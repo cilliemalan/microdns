@@ -213,3 +213,31 @@ TEST(ResourceRecord, CompressesThePtrTarget) {
     EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"host", "in-addr", "arpa"}}));
     EXPECT_TRUE(reader.at_end());
 }
+
+TEST(ResourceRecord, EncodesASynthesizedSoa) {
+    ByteWriter writer;
+    NameCompressor compressor;
+    const microdns::SoaData soa{.mname = WireName{{"ns", "test"}},
+                                .rname = WireName{{"hostmaster", "test"}},
+                                .serial = 1,
+                                .refresh = 3600,
+                                .retry = 600,
+                                .expire = 86400,
+                                .minimum = 0};
+    microdns::encode_resource_record(writer, compressor, WireName{{"test"}}, 0, soa);
+    ByteReader reader(writer.data());
+    EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"test"}}));
+    EXPECT_EQ(reader.u16(), microdns::type_soa);
+    EXPECT_EQ(reader.u16(), 1);
+    EXPECT_EQ(reader.u32(), 0u);
+    // "ns" + pointer, "hostmaster" + pointer, five 32-bit numbers.
+    EXPECT_EQ(reader.u16(), 3 + 2 + 11 + 2 + 20);
+    EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"ns", "test"}}));
+    EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"hostmaster", "test"}}));
+    EXPECT_EQ(reader.u32(), 1u);
+    EXPECT_EQ(reader.u32(), 3600u);
+    EXPECT_EQ(reader.u32(), 600u);
+    EXPECT_EQ(reader.u32(), 86400u);
+    EXPECT_EQ(reader.u32(), 0u);
+    EXPECT_TRUE(reader.at_end());
+}

@@ -25,7 +25,7 @@ struct QueryOptions {
 // Builds a query packet for `name` (dotted text) and `type`.
 Bytes make_query(const std::string& name, std::uint16_t type, const QueryOptions& options = {});
 
-// A decoded response: the header and the answer section's records.
+// A decoded response: the header and the answer and authority sections.
 struct DnsAnswer {
     std::string name;
     std::uint16_t type = 0;
@@ -36,6 +36,7 @@ struct DnsAnswer {
 struct DnsResult {
     Header header;
     std::vector<DnsAnswer> answers;
+    std::vector<DnsAnswer> authority;
     std::size_t size = 0; // bytes on the wire (without the TCP prefix)
 };
 

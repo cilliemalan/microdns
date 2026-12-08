@@ -19,7 +19,7 @@ Response response_to(const Header& header, std::optional<Question> question, Rco
     return response;
 }
 
-Response respond_to_query(const RecordIndex::Reader& index, const Query& query) {
+Response respond_to_query(const RecordIndex::Reader& index, const ZoneSet& zones, const Query& query) {
     Response response = response_to(query.header, query.question, Rcode::noerror);
     response.edns = query.edns.has_value();
     if (query.header.opcode != Opcode::query || query.question.qclass != class_in) {
@@ -30,15 +30,17 @@ Response respond_to_query(const RecordIndex::Reader& index, const Query& query) 
         response.rcode = Rcode::badvers;
         return response;
     }
-    Answer answer = answer_question(index, query.question.name, query.question.type);
+    Answer answer = answer_question(index, zones, query.question.name, query.question.type);
     response.rcode = answer.rcode;
     response.answers = std::move(answer.records);
+    response.authority = std::move(answer.authority);
     return response;
 }
 
 } // namespace
 
-std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQuery& query) {
+std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet& zones,
+                                const ParsedQuery& query) {
     auto response = std::visit(
         [&](const auto& parsed) -> std::optional<Response> {
             using T = std::decay_t<decltype(parsed)>;
@@ -47,7 +49,7 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQu
             } else if constexpr (std::is_same_v<T, FormatError>) {
                 return response_to(parsed.header, parsed.question, Rcode::formerr);
             } else {
-                return respond_to_query(index, parsed);
+                return respond_to_query(index, zones, parsed);
             }
         },
         query);
@@ -58,14 +60,14 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQu
     return response;
 }
 
-std::optional<HandledPacket> handle_query(const RecordIndex& index,
+std::optional<HandledPacket> handle_query(const RecordIndex& index, const ZoneSet& zones,
                                           std::span<const std::uint8_t> packet,
                                           Transport transport) {
     const ParsedQuery parsed = parse_query(packet);
     std::optional<Response> response;
     {
         const auto reader = index.read();
-        response = respond(reader, parsed);
+        response = respond(reader, zones, parsed);
     }
     if (!response) {
         return std::nullopt;
@@ -84,10 +86,10 @@ std::optional<HandledPacket> handle_query(const RecordIndex& index,
     return handled;
 }
 
-std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
+std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index, const ZoneSet& zones,
                                                        std::span<const std::uint8_t> packet,
                                                        Transport transport) {
-    auto handled = handle_query(index, packet, transport);
+    auto handled = handle_query(index, zones, packet, transport);
     if (!handled) {
         return std::nullopt;
     }

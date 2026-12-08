@@ -15,6 +15,7 @@
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_index.hpp"
 #include "microdns/unique_fd.hpp"
+#include "microdns/zone_set.hpp"
 
 namespace microdns {
 
@@ -41,6 +42,9 @@ public:
         // Receives an entry for every answered query (spec §7); null disables
         // it. Must outlive the server.
         QueryLogBuffer* query_log = nullptr;
+        // The zones answers are given for (v2 spec §4); null means none.
+        // Must outlive the server.
+        const ZoneSet* zones = nullptr;
         std::chrono::milliseconds tcp_idle_timeout{10'000};
         std::size_t max_tcp_connections = 256;
     };

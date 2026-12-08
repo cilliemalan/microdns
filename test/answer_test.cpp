@@ -73,14 +73,23 @@ protected:
     }
 
     Answer ask(std::string_view name, std::uint16_t type) {
-        return answer_question(index_.read(), wire(name), type);
+        return answer_question(index_.read(), zones_, wire(name), type);
     }
 
     static ResourceRecord rr(std::string_view name, std::uint32_t ttl, RecordData data) {
         return ResourceRecord{wire(name), ttl, std::move(data)};
     }
 
+    void zone(std::string_view name) { ASSERT_TRUE(zones_.add(ok(DomainName::parse(name)), ZoneSource::api)); }
+
+    // The SOA of `zone`, as a record named `name`.
+    static ResourceRecord soa(std::string_view zone, std::string_view name) {
+        return ResourceRecord{wire(name), 0, zone_soa(ok(DomainName::parse(zone)))};
+    }
+    static ResourceRecord soa(std::string_view zone) { return soa(zone, zone); }
+
     RecordIndex index_;
+    ZoneSet zones_;
     int next_id_ = 0;
 };
 
@@ -126,8 +135,8 @@ TEST_F(AnswerTest, MissingTypeAtAnExistingNameIsNodata) {
 
 TEST_F(AnswerTest, UnknownNameIsNxdomain) {
     add("api.test", a("192.0.2.1"));
-    EXPECT_EQ(ask("other.test", A), (Answer{Rcode::nxdomain, {}}));
-    EXPECT_EQ(ask("x.api.test", A), (Answer{Rcode::nxdomain, {}}));
+    EXPECT_EQ(ask("other.test", A), (Answer{Rcode::nxdomain, {}, {}}));
+    EXPECT_EQ(ask("x.api.test", A), (Answer{Rcode::nxdomain, {}, {}}));
 }
 
 TEST_F(AnswerTest, EmptyIndexIsNxdomainEverywhere) {
@@ -137,15 +146,15 @@ TEST_F(AnswerTest, EmptyIndexIsNxdomainEverywhere) {
 
 TEST_F(AnswerTest, EmptyNonTerminalIsNodata) {
     add("a.b.test", a("192.0.2.1"));
-    EXPECT_EQ(ask("b.test", A), (Answer{Rcode::noerror, {}}));
-    EXPECT_EQ(ask("test", A), (Answer{Rcode::noerror, {}}));
-    EXPECT_EQ(ask("", A), (Answer{Rcode::noerror, {}}));
+    EXPECT_EQ(ask("b.test", A), (Answer{Rcode::noerror, {}, {}}));
+    EXPECT_EQ(ask("test", A), (Answer{Rcode::noerror, {}, {}}));
+    EXPECT_EQ(ask("", A), (Answer{Rcode::noerror, {}, {}}));
 }
 
 TEST_F(AnswerTest, UnstoredTypesAreNodataOrNxdomain) {
     add("api.test", a("192.0.2.1"));
-    EXPECT_EQ(ask("api.test", SOA), (Answer{Rcode::noerror, {}}));
-    EXPECT_EQ(ask("other.test", SOA), (Answer{Rcode::nxdomain, {}}));
+    EXPECT_EQ(ask("api.test", SOA), (Answer{Rcode::noerror, {}, {}}));
+    EXPECT_EQ(ask("other.test", SOA), (Answer{Rcode::nxdomain, {}, {}}));
 }
 
 TEST_F(AnswerTest, AnyReturnsEveryRecordAtTheName) {
@@ -165,20 +174,20 @@ TEST_F(AnswerTest, WildcardMatchesNamesBelowTheClosestEncloser) {
     // The wildcard owner itself matches exactly.
     EXPECT_EQ(ask("*.preview.test", A).records, std::vector{rr("*.preview.test", 300, a("192.0.2.9"))});
     // The parent is an empty non-terminal, not covered by the wildcard.
-    EXPECT_EQ(ask("preview.test", A), (Answer{Rcode::noerror, {}}));
+    EXPECT_EQ(ask("preview.test", A), (Answer{Rcode::noerror, {}, {}}));
     // Wildcard without the queried type is NODATA.
-    EXPECT_EQ(ask("pr-1.preview.test", AAAA), (Answer{Rcode::noerror, {}}));
+    EXPECT_EQ(ask("pr-1.preview.test", AAAA), (Answer{Rcode::noerror, {}, {}}));
 }
 
 TEST_F(AnswerTest, ExistingNamesBlockTheWildcard) {
     add("*.preview.test", a("192.0.2.9"));
     add("pr-1.preview.test", txt("hi"));
     add("x.pr-2.preview.test", txt("hi"));
-    EXPECT_EQ(ask("pr-1.preview.test", A), (Answer{Rcode::noerror, {}}));
+    EXPECT_EQ(ask("pr-1.preview.test", A), (Answer{Rcode::noerror, {}, {}}));
     // pr-2 is an empty non-terminal, so it is NODATA rather than a wildcard.
-    EXPECT_EQ(ask("pr-2.preview.test", A), (Answer{Rcode::noerror, {}}));
+    EXPECT_EQ(ask("pr-2.preview.test", A), (Answer{Rcode::noerror, {}, {}}));
     // Below pr-2 the closest encloser is pr-2.preview.test, which has no wildcard.
-    EXPECT_EQ(ask("y.pr-2.preview.test", A), (Answer{Rcode::nxdomain, {}}));
+    EXPECT_EQ(ask("y.pr-2.preview.test", A), (Answer{Rcode::nxdomain, {}, {}}));
 }
 
 TEST_F(AnswerTest, WildcardAppliesToQueryNamesThatAreNotValidApiNames) {
@@ -224,19 +233,19 @@ TEST_F(AnswerTest, CnameChainIsFollowedToLocalTargets) {
 
 TEST_F(AnswerTest, CnameToAMissingTargetIsNxdomainWithTheChain) {
     add("www.test", cname("gone.test"));
-    EXPECT_EQ(ask("www.test", A), (Answer{Rcode::nxdomain, {rr("www.test", 300, cname("gone.test"))}}));
+    EXPECT_EQ(ask("www.test", A), (Answer{Rcode::nxdomain, {rr("www.test", 300, cname("gone.test"))}, {}}));
 }
 
 TEST_F(AnswerTest, CnameToATargetWithoutTheTypeIsNodataWithTheChain) {
     add("www.test", cname("api.test"));
     add("api.test", txt("hi"));
-    EXPECT_EQ(ask("www.test", A), (Answer{Rcode::noerror, {rr("www.test", 300, cname("api.test"))}}));
+    EXPECT_EQ(ask("www.test", A), (Answer{Rcode::noerror, {rr("www.test", 300, cname("api.test"))}, {}}));
 }
 
 TEST_F(AnswerTest, CnameToAnEmptyNonTerminalIsNodata) {
     add("www.test", cname("b.test"));
     add("a.b.test", txt("hi"));
-    EXPECT_EQ(ask("www.test", A), (Answer{Rcode::noerror, {rr("www.test", 300, cname("b.test"))}}));
+    EXPECT_EQ(ask("www.test", A), (Answer{Rcode::noerror, {rr("www.test", 300, cname("b.test"))}, {}}));
 }
 
 TEST_F(AnswerTest, CnameQueriesAndAnyDoNotFollowTheChain) {
@@ -249,7 +258,7 @@ TEST_F(AnswerTest, CnameQueriesAndAnyDoNotFollowTheChain) {
 TEST_F(AnswerTest, UnstoredTypesFollowTheChain) {
     add("www.test", cname("api.test"));
     add("api.test", a("192.0.2.1"));
-    EXPECT_EQ(ask("www.test", SOA), (Answer{Rcode::noerror, {rr("www.test", 300, cname("api.test"))}}));
+    EXPECT_EQ(ask("www.test", SOA), (Answer{Rcode::noerror, {rr("www.test", 300, cname("api.test"))}, {}}));
 }
 
 TEST_F(AnswerTest, CnamesUnderSeveralOwnersAppearOnce) {
@@ -312,4 +321,136 @@ TEST_F(AnswerTest, SelfReferencingCnameIsServfail) {
 TEST_F(AnswerTest, WildcardCnameLoopIsServfail) {
     add("*.loop.test", cname("next.loop.test"));
     EXPECT_EQ(ask("start.loop.test", A).rcode, Rcode::servfail);
+}
+
+TEST(ZoneSoa, HoldsTheFixedValues) {
+    const SoaData data = zone_soa(ok(DomainName::parse("dev.test")));
+    EXPECT_EQ(data.mname, wire("ns.dev.test"));
+    EXPECT_EQ(data.rname, wire("hostmaster.dev.test"));
+    EXPECT_EQ(data.serial, 1u);
+    EXPECT_EQ(data.refresh, 3600u);
+    EXPECT_EQ(data.retry, 600u);
+    EXPECT_EQ(data.expire, 86400u);
+    EXPECT_EQ(data.minimum, 0u);
+}
+
+TEST(ZoneSoa, FallsBackToTheZoneNameWhenPrefixingIsTooLong) {
+    // 4 labels of 61 characters: 4 * 62 + 1 = 249 wire bytes.
+    const std::string label(61, 'a');
+    const std::string text = label + "." + label + "." + label + "." + label;
+    const DomainName zone = ok(DomainName::parse(text));
+    const SoaData data = zone_soa(zone);
+    EXPECT_EQ(data.mname, wire("ns." + text)); // 252 bytes fits
+    EXPECT_EQ(data.rname, wire(text));         // 260 bytes would not
+}
+
+TEST_F(AnswerTest, NamesOutsideEveryZoneBehaveAsInV1) {
+    zone("dev.test");
+    add("api.test", a("192.0.2.1"));
+    EXPECT_EQ(ask("api.test", A), (Answer{Rcode::noerror, {rr("api.test", 300, a("192.0.2.1"))}, {}}));
+    EXPECT_EQ(ask("api.test", AAAA), (Answer{Rcode::noerror, {}, {}}));
+    EXPECT_EQ(ask("other.test", A), (Answer{Rcode::nxdomain, {}, {}}));
+    EXPECT_EQ(ask("test", SOA), (Answer{Rcode::noerror, {}, {}})); // empty non-terminal above dev.test
+    EXPECT_EQ(ask("other.example", A), (Answer{Rcode::nxdomain, {}, {}}));
+}
+
+TEST_F(AnswerTest, NxdomainInsideAZoneCarriesItsSoa) {
+    zone("test");
+    add("api.test", a("192.0.2.1"));
+    EXPECT_EQ(ask("other.test", A), (Answer{Rcode::nxdomain, {}, {soa("test")}}));
+    EXPECT_EQ(ask("x.api.test", A), (Answer{Rcode::nxdomain, {}, {soa("test")}}));
+    // The authority SOA is named after the zone, whatever the query spelling.
+    EXPECT_EQ(ask("Other.TEST", A), (Answer{Rcode::nxdomain, {}, {soa("test")}}));
+}
+
+TEST_F(AnswerTest, NodataInsideAZoneCarriesItsSoa) {
+    zone("test");
+    add("api.test", a("192.0.2.1"));
+    add("a.b.test", a("192.0.2.2"));
+    EXPECT_EQ(ask("api.test", AAAA), (Answer{Rcode::noerror, {}, {soa("test")}}));
+    EXPECT_EQ(ask("b.test", A), (Answer{Rcode::noerror, {}, {soa("test")}}));
+    EXPECT_EQ(ask("api.test", SOA), (Answer{Rcode::noerror, {}, {soa("test")}}));
+    EXPECT_EQ(ask("api.test", 2), (Answer{Rcode::noerror, {}, {soa("test")}})); // NS
+}
+
+TEST_F(AnswerTest, AZonesOwnNameExistsWithoutRecords) {
+    zone("dev.test");
+    EXPECT_EQ(ask("dev.test", A), (Answer{Rcode::noerror, {}, {soa("dev.test")}}));
+    EXPECT_EQ(ask("dev.test", 2), (Answer{Rcode::noerror, {}, {soa("dev.test")}})); // NS is NODATA
+    EXPECT_EQ(ask("x.dev.test", A), (Answer{Rcode::nxdomain, {}, {soa("dev.test")}}));
+}
+
+TEST_F(AnswerTest, SoaQueryAtAZonesOwnNameAnswersTheSoa) {
+    zone("dev.test");
+    EXPECT_EQ(ask("Dev.Test", SOA), (Answer{Rcode::noerror, {soa("dev.test", "Dev.Test")}, {}}));
+    add("dev.test", a("192.0.2.1"));
+    EXPECT_EQ(ask("dev.test", SOA), (Answer{Rcode::noerror, {soa("dev.test")}, {}}));
+}
+
+TEST_F(AnswerTest, AnyQueryAtAZonesOwnNameIncludesTheSoa) {
+    zone("dev.test");
+    EXPECT_EQ(ask("dev.test", qtype_any), (Answer{Rcode::noerror, {soa("dev.test")}, {}}));
+    add("dev.test", a("192.0.2.1"));
+    EXPECT_EQ(ask("dev.test", qtype_any),
+              (Answer{Rcode::noerror, {rr("dev.test", 300, a("192.0.2.1")), soa("dev.test")}, {}}));
+    EXPECT_EQ(ask("dev.test", A), (Answer{Rcode::noerror, {rr("dev.test", 300, a("192.0.2.1"))}, {}}));
+}
+
+TEST_F(AnswerTest, NestedZonesUseTheClosestEnclosingZone) {
+    zone("test");
+    zone("dev.test");
+    add("api.dev.test", a("192.0.2.1"));
+    EXPECT_EQ(ask("other.dev.test", A), (Answer{Rcode::nxdomain, {}, {soa("dev.test")}}));
+    EXPECT_EQ(ask("api.dev.test", TXT), (Answer{Rcode::noerror, {}, {soa("dev.test")}}));
+    EXPECT_EQ(ask("other.test", A), (Answer{Rcode::nxdomain, {}, {soa("test")}}));
+    EXPECT_EQ(ask("test", SOA), (Answer{Rcode::noerror, {soa("test")}, {}}));
+    EXPECT_EQ(ask("dev.test", SOA), (Answer{Rcode::noerror, {soa("dev.test")}, {}}));
+    // dev.test exists as a zone, so test is not an empty non-terminal only:
+    // it is a zone too and answers NODATA with its own SOA.
+    EXPECT_EQ(ask("test", A), (Answer{Rcode::noerror, {}, {soa("test")}}));
+}
+
+TEST_F(AnswerTest, WildcardClosestEncloserHonoursAZonesOwnName) {
+    add("*.test", a("192.0.2.9"));
+    // Without a zone, dev.test does not exist and *.test matches below it.
+    EXPECT_EQ(ask("x.dev.test", A).records, std::vector{rr("x.dev.test", 300, a("192.0.2.9"))});
+    zone("dev.test");
+    // Now dev.test is the closest encloser, and *.dev.test does not exist.
+    EXPECT_EQ(ask("x.dev.test", A), (Answer{Rcode::nxdomain, {}, {soa("dev.test")}}));
+    // The zone's own name is not matched by the wildcard either.
+    EXPECT_EQ(ask("dev.test", A), (Answer{Rcode::noerror, {}, {soa("dev.test")}}));
+    add("*.dev.test", a("192.0.2.10"));
+    EXPECT_EQ(ask("x.dev.test", A).records, std::vector{rr("x.dev.test", 300, a("192.0.2.10"))});
+}
+
+TEST_F(AnswerTest, NegativeAnswerAfterACnameUsesTheTargetsZone) {
+    zone("one.test");
+    zone("two.test");
+    add("alias.one.test", cname("missing.two.test"));
+    add("host.two.test", a("192.0.2.1"));
+    add("other.one.test", cname("host.two.test"));
+    EXPECT_EQ(ask("alias.one.test", A),
+              (Answer{Rcode::nxdomain, {rr("alias.one.test", 300, cname("missing.two.test"))}, {soa("two.test")}}));
+    EXPECT_EQ(ask("other.one.test", AAAA),
+              (Answer{Rcode::noerror, {rr("other.one.test", 300, cname("host.two.test"))}, {soa("two.test")}}));
+    EXPECT_EQ(ask("other.one.test", A),
+              (Answer{Rcode::noerror,
+                      {rr("other.one.test", 300, cname("host.two.test")), rr("host.two.test", 300, a("192.0.2.1"))},
+                      {}}));
+}
+
+TEST_F(AnswerTest, CnameOutOfAZoneToAnUnzonedNameHasNoSoa) {
+    zone("one.test");
+    add("alias.one.test", cname("missing.example"));
+    EXPECT_EQ(ask("alias.one.test", A),
+              (Answer{Rcode::nxdomain, {rr("alias.one.test", 300, cname("missing.example"))}, {}}));
+}
+
+TEST_F(AnswerTest, SoaQueryAtAZoneApexWithACnameAnswersTheSoa) {
+    zone("dev.test");
+    add("dev.test", cname("api.test"));
+    add("api.test", a("192.0.2.1"));
+    EXPECT_EQ(ask("dev.test", SOA), (Answer{Rcode::noerror, {soa("dev.test")}, {}}));
+    EXPECT_EQ(ask("dev.test", A).records,
+              (std::vector{rr("dev.test", 300, cname("api.test")), rr("api.test", 300, a("192.0.2.1"))}));
 }

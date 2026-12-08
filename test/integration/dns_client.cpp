@@ -95,21 +95,26 @@ std::optional<DnsResult> decode_result(const Bytes& message) {
             return std::nullopt;
         }
     }
-    for (int i = 0; i < header->ancount; ++i) {
-        auto name = decode_name(reader);
-        auto type = reader.u16();
-        auto rrclass = reader.u16();
-        auto ttl = reader.u32();
-        auto length = reader.u16();
-        if (!name || !type || !rrclass || !ttl || !length) {
-            return std::nullopt;
+    auto read_section = [&](int count, std::vector<DnsAnswer>& out) {
+        for (int i = 0; i < count; ++i) {
+            auto name = decode_name(reader);
+            auto type = reader.u16();
+            auto rrclass = reader.u16();
+            auto ttl = reader.u32();
+            auto length = reader.u16();
+            if (!name || !type || !rrclass || !ttl || !length) {
+                return false;
+            }
+            auto rdata = reader.bytes(*length);
+            if (!rdata) {
+                return false;
+            }
+            out.push_back(DnsAnswer{name->to_text(), *type, *ttl, Bytes(rdata->begin(), rdata->end())});
         }
-        auto rdata = reader.bytes(*length);
-        if (!rdata) {
-            return std::nullopt;
-        }
-        result.answers.push_back(
-            DnsAnswer{name->to_text(), *type, *ttl, Bytes(rdata->begin(), rdata->end())});
+        return true;
+    };
+    if (!read_section(header->ancount, result.answers) || !read_section(header->nscount, result.authority)) {
+        return std::nullopt;
     }
     return result;
 }

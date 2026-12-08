@@ -18,6 +18,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
     std::unique_ptr<Server> server(new Server(config, std::move(*store)));
 
     DnsServer::Options dns_options{.bind_address = config.bind_address, .port = config.dns_port};
+    dns_options.zones = &server->store_->zones();
     if (config.log_queries) {
         server->log_ = std::make_unique<LogQueue>(LogQueue::default_capacity, write_log_line);
         dns_options.log = [log = server->log_.get()](std::string_view line) {
