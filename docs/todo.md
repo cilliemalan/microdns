@@ -4,9 +4,9 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 1: CI and the v1 release (§10)
 
-- [ ] CI workflow: on push and pull request, build the debug preset with GCC 13, run both test executables, and run `docker build`.
-- [ ] Publish workflow: on a published release, build `linux/amd64` and `linux/arm64` and push to `ghcr.io/cilliemalan/microdns` with tags `X.Y.Z`, `X.Y` and `latest`.
-- [ ] README: how to pull the image from ghcr.
+- [x] CI workflow: on push and pull request, build the debug preset with GCC 13, run both test executables, and run `docker build`.
+- [x] Publish workflow: on a published release, build `linux/amd64` and `linux/arm64` and push to `ghcr.io/cilliemalan/microdns` with tags `X.Y.Z`, `X.Y` and `latest`.
+- [x] README: how to pull the image from ghcr.
 - [ ] Release `v1.0.0` (done by the maintainer) and confirm the image runs.
 
 ## Phase 2: Hardening (§2)

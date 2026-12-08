@@ -38,6 +38,18 @@ Use the `release` preset for an optimised build in `build/release`.
 
 ## Container image
 
+Released images for `linux/amd64` and `linux/arm64` are published to the GitHub
+Container Registry. Each release `vX.Y.Z` is tagged `X.Y.Z`, `X.Y` and `latest`:
+
+```sh
+docker pull ghcr.io/cilliemalan/microdns:latest
+docker run --rm -p 53:53/udp -p 53:53/tcp -p 8080:8080 ghcr.io/cilliemalan/microdns:1.0
+```
+
+Pin `X.Y` to pick up patch releases, or `X.Y.Z` for an exact build.
+
+### Building the image
+
 The Dockerfile builds on Alpine (musl), links statically, runs the unit and integration
 tests (a failing test fails the build) and copies the stripped binary into a
 `scratch` image that runs as uid/gid 65534.

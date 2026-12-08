@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (GCC 13)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-13 ninja-build
+
+      - name: Configure
+        run: cmake --preset debug -DMICRODNS_WERROR=ON
+        env:
+          CC: gcc-13
+          CXX: g++-13
+
+      - name: Build
+        run: cmake --build --preset debug
+
+      - name: Unit tests
+        run: ./build/debug/microdns_tests
+
+      - name: Integration tests
+        run: ./build/debug/microdns_integration_tests
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (runs both test executables)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: microdns:ci

@@ -3,5 +3,5 @@
 #include "microdns/version.hpp"
 
 TEST(Version, MatchesProjectVersion) {
-    EXPECT_EQ(microdns::version(), "0.1.0");
+    EXPECT_EQ(microdns::version(), "1.0.0");
 }
