@@ -24,7 +24,7 @@ std::vector<std::string> startup_log_lines(const Config& config, std::uint16_t d
     return {
         std::format("microdns {}", version()),
         std::format("dns listening on {} (udp, tcp)", format_listen(config.bind_address, dns_port)),
-        std::format("http listening on {}", format_listen(config.bind_address, http_port)),
+        std::format("http listening on {}", format_listen(config.http_bind(), http_port)),
         std::format("api auth {}", config.api_key ? "enabled" : "disabled"),
         std::format("database {}", config.db_path ? *config.db_path : "in-memory"),
         std::format("query log {}", config.log_queries ? "enabled" : "disabled"),

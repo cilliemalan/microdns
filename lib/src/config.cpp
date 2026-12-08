@@ -28,6 +28,14 @@ bool is_ip_literal(const std::string& text) {
     return inet_pton(AF_INET, text.c_str(), &v4) == 1 || inet_pton(AF_INET6, text.c_str(), &v6) == 1;
 }
 
+std::expected<std::string, std::string> parse_address(std::string_view name, const std::string& text) {
+    if (!is_ip_literal(text)) {
+        return std::unexpected(
+            std::format("{}: invalid address '{}' (expected an IPv4 or IPv6 literal)", name, text));
+    }
+    return text;
+}
+
 } // namespace
 
 std::expected<Config, std::string> Config::from_env(const Getter& get) {
@@ -44,11 +52,14 @@ std::expected<Config, std::string> Config::from_env(const Getter& get) {
         config.http_port = *port;
     }
     if (auto value = get("MICRODNS_BIND")) {
-        if (!is_ip_literal(*value)) {
-            return std::unexpected(std::format(
-                "MICRODNS_BIND: invalid address '{}' (expected an IPv4 or IPv6 literal)", *value));
-        }
-        config.bind_address = *value;
+        auto address = parse_address("MICRODNS_BIND", *value);
+        if (!address) return std::unexpected(address.error());
+        config.bind_address = *address;
+    }
+    if (auto value = get("MICRODNS_HTTP_BIND")) {
+        auto address = parse_address("MICRODNS_HTTP_BIND", *value);
+        if (!address) return std::unexpected(address.error());
+        config.http_bind_address = *address;
     }
     if (auto value = get("MICRODNS_API_KEY"); value && !value->empty()) {
         config.api_key = *value;

@@ -71,6 +71,7 @@ prints an error and exits with status 2.
 | `MICRODNS_DNS_PORT` | `53` | DNS port, UDP and TCP. `0` picks an ephemeral port. |
 | `MICRODNS_HTTP_PORT` | `8080` | HTTP API port. `0` picks an ephemeral port. |
 | `MICRODNS_BIND` | `0.0.0.0` | Listen address for both servers. `::` listens dual-stack. |
+| `MICRODNS_HTTP_BIND` | value of `MICRODNS_BIND` | Listen address for the HTTP API only, e.g. `127.0.0.1` to keep the API off the network. |
 | `MICRODNS_API_KEY` | unset | Requires `Authorization: Bearer <key>` on the API (except `/healthz`). Empty counts as unset. |
 | `MICRODNS_DB` | unset | SQLite database path. Unset keeps records in memory only. |
 | `MICRODNS_LOG_QUERIES` | `1` | `0` disables the per-query log line. |

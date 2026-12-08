@@ -17,12 +17,17 @@ struct Config {
     std::uint16_t http_port = 8080;
     // MICRODNS_BIND: an IPv4 or IPv6 literal; "::" listens dual-stack.
     std::string bind_address = "0.0.0.0";
+    // MICRODNS_HTTP_BIND: the HTTP listen address; unset means bind_address.
+    std::optional<std::string> http_bind_address;
     // MICRODNS_API_KEY: enables API auth; empty counts as unset.
     std::optional<std::string> api_key;
     // MICRODNS_DB: SQLite database path; unset (or empty) means in-memory.
     std::optional<std::string> db_path;
     // MICRODNS_LOG_QUERIES: "0" disables the query log, "1" enables it.
     bool log_queries = true;
+
+    // The address the HTTP API listens on.
+    const std::string& http_bind() const { return http_bind_address ? *http_bind_address : bind_address; }
 
     // Looks up a variable by name; nullopt when it is unset.
     using Getter = std::function<std::optional<std::string>(std::string_view name)>;

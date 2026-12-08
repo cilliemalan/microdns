@@ -26,7 +26,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
     }
     server->dns_ = std::move(*dns);
 
-    auto http = HttpServer::start(*server->api_, config.bind_address, config.http_port);
+    auto http = HttpServer::start(*server->api_, config.http_bind(), config.http_port);
     if (!http) {
         return std::unexpected(std::format("cannot start HTTP server: {}", http.error()));
     }

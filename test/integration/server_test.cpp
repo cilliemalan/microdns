@@ -142,3 +142,31 @@ TEST(ServerStartup, HttpBindFailureStopsDnsServer) {
     ASSERT_FALSE(server.has_value());
     EXPECT_NE(server.error().find("HTTP"), std::string::npos) << server.error();
 }
+
+TEST(ServerStartup, HttpBindAddressIsSeparateFromDnsBindAddress) {
+    Config config;
+    config.bind_address = "127.0.0.2";
+    config.http_bind_address = "127.0.0.1";
+    config.dns_port = 0;
+    config.http_port = 0;
+    config.log_queries = false;
+    auto server = Server::start(config);
+    ASSERT_TRUE(server.has_value()) << server.error();
+    const auto dns_port = (*server)->dns_port();
+    const auto http_port = (*server)->http_port();
+
+    auto lines = (*server)->startup_log();
+    ASSERT_GE(lines.size(), 3u);
+    EXPECT_EQ(lines[1], "dns listening on 127.0.0.2:" + std::to_string(dns_port) + " (udp, tcp)");
+    EXPECT_EQ(lines[2], "http listening on 127.0.0.1:" + std::to_string(http_port));
+
+    // The API answers on its own address.
+    auto health = http_request(http_port, "GET", "/healthz");
+    ASSERT_TRUE(health);
+    EXPECT_EQ(health->status, 200);
+
+    // DNS answers on 127.0.0.2 only.
+    auto query = make_query("missing.test", A);
+    EXPECT_TRUE(udp_exchange(dns_port, query, "127.0.0.2"));
+    EXPECT_FALSE(udp_exchange(dns_port, query, "127.0.0.1", std::chrono::milliseconds(200)));
+}

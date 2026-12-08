@@ -45,3 +45,12 @@ TEST(StartupLog, ReportsAuthEnabledWithoutTheKey) {
         EXPECT_EQ(line.find("s3cret-key"), std::string::npos) << line;
     }
 }
+
+TEST(StartupLog, ReportsSeparateHttpBindAddress) {
+    Config config;
+    config.bind_address = "::";
+    config.http_bind_address = "127.0.0.1";
+    auto lines = startup_log_lines(config, 53, 8080);
+    EXPECT_EQ(lines[1], "dns listening on [::]:53 (udp, tcp)");
+    EXPECT_EQ(lines[2], "http listening on 127.0.0.1:8080");
+}

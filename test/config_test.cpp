@@ -32,6 +32,8 @@ TEST(Config, DefaultsWhenNothingIsSet) {
     EXPECT_EQ(config->dns_port, 53);
     EXPECT_EQ(config->http_port, 8080);
     EXPECT_EQ(config->bind_address, "0.0.0.0");
+    EXPECT_FALSE(config->http_bind_address.has_value());
+    EXPECT_EQ(config->http_bind(), "0.0.0.0");
     EXPECT_FALSE(config->api_key.has_value());
     EXPECT_FALSE(config->db_path.has_value());
     EXPECT_TRUE(config->log_queries);
@@ -42,6 +44,7 @@ TEST(Config, ReadsEveryVariable) {
         {"MICRODNS_DNS_PORT", "5353"},
         {"MICRODNS_HTTP_PORT", "9090"},
         {"MICRODNS_BIND", "::"},
+        {"MICRODNS_HTTP_BIND", "127.0.0.1"},
         {"MICRODNS_API_KEY", "secret"},
         {"MICRODNS_DB", "/data/microdns.db"},
         {"MICRODNS_LOG_QUERIES", "0"},
@@ -50,6 +53,7 @@ TEST(Config, ReadsEveryVariable) {
     EXPECT_EQ(config->dns_port, 5353);
     EXPECT_EQ(config->http_port, 9090);
     EXPECT_EQ(config->bind_address, "::");
+    EXPECT_EQ(config->http_bind(), "127.0.0.1");
     EXPECT_EQ(config->api_key, "secret");
     EXPECT_EQ(config->db_path, "/data/microdns.db");
     EXPECT_FALSE(config->log_queries);
@@ -85,6 +89,26 @@ TEST(Config, AcceptsIpLiterals) {
 TEST(Config, RejectsNonLiteralAddresses) {
     for (const char* bad : {"", "localhost", "256.0.0.1", "1.2.3", "::g", "[::1]", "127.0.0.1:53"}) {
         expect_error({{"MICRODNS_BIND", bad}}, "MICRODNS_BIND");
+    }
+}
+
+TEST(Config, HttpBindDefaultsToBind) {
+    auto config = Config::from_env(env({{"MICRODNS_BIND", "::1"}}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->bind_address, "::1");
+    EXPECT_EQ(config->http_bind(), "::1");
+}
+
+TEST(Config, HttpBindIsIndependentOfBind) {
+    auto config = Config::from_env(env({{"MICRODNS_HTTP_BIND", "::"}}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->bind_address, "0.0.0.0");
+    EXPECT_EQ(config->http_bind(), "::");
+}
+
+TEST(Config, RejectsNonLiteralHttpBind) {
+    for (const char* bad : {"", "localhost", "256.0.0.1", "[::1]", "127.0.0.1:8080"}) {
+        expect_error({{"MICRODNS_HTTP_BIND", bad}}, "MICRODNS_HTTP_BIND");
     }
 }
 
