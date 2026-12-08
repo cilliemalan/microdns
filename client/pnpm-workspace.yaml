@@ -1,0 +1,3 @@
+permissions:
+  '@ui-sdk/core':
+    skills: true

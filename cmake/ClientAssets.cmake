@@ -25,6 +25,7 @@ else()
         ${client_source_dir}/index.html
         ${client_source_dir}/package.json
         ${client_source_dir}/pnpm-lock.yaml
+        ${client_source_dir}/pnpm-workspace.yaml
         ${client_source_dir}/tsconfig.json
         ${client_source_dir}/vite.config.ts)
     add_custom_command(
