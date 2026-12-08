@@ -1,12 +1,13 @@
 #include <csignal>
 #include <iostream>
 
+#include "client_assets.hpp"
 #include "microdns/config.hpp"
 #include "microdns/dns_server.hpp"
 #include "microdns/server.hpp"
 
-// Thin entry point (spec §8, §9): read the config, start the server, and wait
-// for SIGTERM or SIGINT to stop it.
+// Thin entry point (spec §8, §9): read the config, start the server with the
+// embedded web client, and wait for SIGTERM or SIGINT to stop it.
 int main() {
     // Block the shutdown signals before any thread starts, so every thread
     // inherits the mask and only sigwait() below receives them.
@@ -22,7 +23,7 @@ int main() {
         return 2;
     }
 
-    auto server = microdns::Server::start(*config);
+    auto server = microdns::Server::start(*config, microdns::StaticFiles(microdns::client_assets()));
     if (!server) {
         std::cerr << "microdns: " << server.error() << '\n';
         return 1;
