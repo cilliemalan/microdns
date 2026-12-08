@@ -51,6 +51,8 @@ void write_response(uWS::HttpResponse<false>* res, const ApiResponse& response, 
         if (response.status == 204) {
             // 204 carries neither a body nor a Content-Length.
             res->endWithoutBody(std::nullopt, close);
+        } else if (response.omit_body) {
+            res->endWithoutBody(body.size(), close);
         } else {
             res->end(body, close);
         }

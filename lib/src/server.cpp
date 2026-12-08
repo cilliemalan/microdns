@@ -10,7 +10,8 @@ namespace microdns {
 Server::Server(Config config, RecordStore store)
     : config_(std::move(config)), store_(std::make_unique<RecordStore>(std::move(store))) {}
 
-std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& config) {
+std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& config,
+                                                                    StaticFiles client) {
     auto store = RecordStore::open(config.db_path.value_or(":memory:"), config.zones);
     if (!store) {
         return std::unexpected(std::move(store.error()));
@@ -37,7 +38,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
     server->dns_ = std::move(*dns);
     server->api_ = std::make_unique<Api>(*server->store_, config.api_key,
                                          [dns = server->dns_.get()] { return dns->running(); },
-                                         server->queries_.get());
+                                         server->queries_.get(), client);
 
     auto http = HttpServer::start(*server->api_, config.http_bind(), config.http_port);
     if (!http) {

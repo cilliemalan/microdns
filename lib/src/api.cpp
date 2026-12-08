@@ -224,7 +224,12 @@ std::optional<std::string_view> ApiResponse::header(std::string_view name) const
     return find_header(headers, name);
 }
 
-std::string ApiResponse::body_text() const { return body ? body->dump() : std::string(); }
+std::string ApiResponse::body_text() const {
+    if (raw_body) {
+        return std::string(*raw_body);
+    }
+    return body ? body->dump() : std::string();
+}
 
 bool constant_time_equal(std::string_view a, std::string_view b) {
     const std::size_t n = std::max(a.size(), b.size());
@@ -258,8 +263,8 @@ std::optional<std::vector<std::pair<std::string, std::string>>> parse_query_stri
 }
 
 Api::Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running,
-         QueryLogBuffer* query_log)
-    : store_(&store), dns_running_(std::move(dns_running)), query_log_(query_log) {
+         QueryLogBuffer* query_log, StaticFiles client)
+    : store_(&store), dns_running_(std::move(dns_running)), query_log_(query_log), client_(client) {
     if (api_key && !api_key->empty()) {
         api_key_ = std::move(api_key);
     }
@@ -292,6 +297,10 @@ bool Api::authorized(const ApiRequest& request) const {
 ApiResponse Api::handle(const ApiRequest& request) const {
     const std::string_view path = request.path;
     const std::string_view method = request.method;
+
+    if (const StaticFile* file = client_.find(path)) {
+        return static_file(*file, method);
+    }
 
     if (path == "/healthz") {
         if (method != "GET") {
@@ -552,6 +561,22 @@ std::expected<DomainName, std::string> parse_zone_name(std::string_view text) {
 }
 
 } // namespace
+
+ApiResponse Api::static_file(const StaticFile& file, std::string_view method) const {
+    if (method != "GET" && method != "HEAD") {
+        auto response = error(405, "method not allowed");
+        response.headers.emplace_back("Allow", "GET, HEAD");
+        return response;
+    }
+    return ApiResponse{
+        .status = 200,
+        .headers = {{"Content-Type", std::string(file.content_type)},
+                    {"Cache-Control", std::string(StaticFiles::cache_control(file.path))}},
+        .body = std::nullopt,
+        .raw_body = file.body,
+        .omit_body = method == "HEAD",
+    };
+}
 
 ApiResponse Api::get_zones() const {
     json result = json::array();

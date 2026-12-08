@@ -12,6 +12,7 @@
 
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_store.hpp"
+#include "microdns/static_files.hpp"
 
 namespace microdns {
 
@@ -32,6 +33,11 @@ struct ApiResponse {
     int status = 200;
     std::vector<std::pair<std::string, std::string>> headers;
     std::optional<nlohmann::json> body;
+    // A body sent as-is, in place of `body` (static files). It points into the
+    // StaticFiles table, which outlives the response.
+    std::optional<std::string_view> raw_body = std::nullopt;
+    // For HEAD: send the headers and the body's Content-Length, not the body.
+    bool omit_body = false;
 
     // The first header with this name (case-insensitive), if any.
     std::optional<std::string_view> header(std::string_view name) const;
@@ -41,8 +47,8 @@ struct ApiResponse {
 };
 
 // The HTTP API (spec §5, §7; v2 spec §4.3, §7) over a RecordStore, its zones
-// and the query log. Transport adapters turn their
-// requests into ApiRequests and write the ApiResponse back.
+// and the query log, plus the web client's static files. Transport adapters
+// turn their requests into ApiRequests and write the ApiResponse back.
 //
 // Thread safety: handle() is as thread-safe as the store.
 class Api {
@@ -56,9 +62,11 @@ public:
 
     // With no key (or an empty key), every endpoint is open. With no health
     // check, /healthz always reports ok. With no query log, /queries is 404.
-    // `query_log` must outlive the Api.
+    // `query_log` must outlive the Api. The client's files are served without
+    // the key, like /healthz: they hold no secrets, and the page asks for the
+    // key itself.
     Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running = {},
-        QueryLogBuffer* query_log = nullptr);
+        QueryLogBuffer* query_log = nullptr, StaticFiles client = {});
 
     ApiResponse handle(const ApiRequest& request) const;
 
@@ -77,11 +85,13 @@ private:
     ApiResponse get_zones() const;
     ApiResponse put_zone(std::string_view name) const;
     ApiResponse delete_zone(std::string_view name) const;
+    ApiResponse static_file(const StaticFile& file, std::string_view method) const;
 
     RecordStore* store_;
     std::optional<std::string> api_key_;
     HealthCheck dns_running_;
     QueryLogBuffer* query_log_;
+    StaticFiles client_;
 };
 
 // The JSON form of a query log entry (spec §7); "name" and "type" are

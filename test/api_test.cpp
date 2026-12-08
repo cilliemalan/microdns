@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <optional>
 #include <string>
 
 #include <nlohmann/json.hpp>
 
 #include "microdns/api.hpp"
+#include "microdns/static_files.hpp"
 
 using namespace microdns;
 using nlohmann::json;
@@ -131,6 +133,78 @@ TEST_F(ApiAuthTest, HealthzIsExempt) {
 TEST_F(ApiAuthTest, UnknownPathsNeedAuthToo) {
     EXPECT_EQ(call("/nope", std::nullopt).status, 401);
     EXPECT_EQ(call("/nope", "Bearer s3cret").status, 404);
+}
+
+// --- static files ---
+
+namespace {
+
+constexpr std::array<StaticFile, 2> client_files{{
+    {"/index.html", "text/html; charset=utf-8", "<!doctype html>"},
+    {"/assets/index-abc123.js", "text/javascript; charset=utf-8", "console.log(1)"},
+}};
+
+class ApiStaticTest : public ::testing::Test {
+protected:
+    ApiStaticTest()
+        : store_(std::move(*RecordStore::open(":memory:"))),
+          api_(store_, std::string("s3cret"), {}, nullptr, StaticFiles(client_files)) {}
+
+    ApiResponse call(std::string method, std::string target) {
+        return api_.handle(req(std::move(method), std::move(target)));
+    }
+
+    RecordStore store_;
+    Api api_;
+};
+
+} // namespace
+
+TEST_F(ApiStaticTest, RootServesIndexWithoutKey) {
+    auto r = call("GET", "/");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.header("Content-Type"), "text/html; charset=utf-8");
+    EXPECT_EQ(r.header("Cache-Control"), "no-cache");
+    EXPECT_EQ(r.body_text(), "<!doctype html>");
+    EXPECT_FALSE(r.omit_body);
+    EXPECT_EQ(call("GET", "/index.html").body_text(), "<!doctype html>");
+}
+
+TEST_F(ApiStaticTest, HashedAssetsAreCachedForever) {
+    auto r = call("GET", "/assets/index-abc123.js");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.header("Content-Type"), "text/javascript; charset=utf-8");
+    EXPECT_EQ(r.header("Cache-Control"), "public, max-age=31536000, immutable");
+    EXPECT_EQ(r.body_text(), "console.log(1)");
+}
+
+TEST_F(ApiStaticTest, HeadSendsHeadersOnly) {
+    auto r = call("HEAD", "/");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.header("Content-Type"), "text/html; charset=utf-8");
+    EXPECT_TRUE(r.omit_body);
+    EXPECT_EQ(r.body_text(), "<!doctype html>");
+}
+
+TEST_F(ApiStaticTest, OtherMethodsGet405) {
+    for (const char* method : {"POST", "PUT", "DELETE"}) {
+        auto r = call(method, "/");
+        EXPECT_EQ(r.status, 405) << method;
+        EXPECT_EQ(r.header("Allow"), "GET, HEAD") << method;
+        EXPECT_FALSE(error_of(r).empty());
+    }
+}
+
+TEST_F(ApiStaticTest, ApiPathsStillNeedTheKey) {
+    EXPECT_EQ(call("GET", "/records").status, 401);
+    EXPECT_EQ(call("GET", "/assets/missing.js").status, 401);
+    EXPECT_EQ(call("GET", "/healthz").status, 200);
+}
+
+TEST_F(ApiAuthTest, RootIsNotFoundWithoutAClient) {
+    auto r = call("/", "Bearer s3cret");
+    EXPECT_EQ(r.status, 404);
+    EXPECT_FALSE(error_of(r).empty());
 }
 
 TEST(ApiAuth, EmptyKeyMeansOpen) {

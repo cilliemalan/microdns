@@ -14,6 +14,7 @@
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_store.hpp"
 #include "microdns/startup_log.hpp"
+#include "microdns/static_files.hpp"
 
 namespace microdns {
 
@@ -24,8 +25,10 @@ class Server {
 public:
     // Opens the database, loads the index, then binds and starts the DNS and
     // HTTP servers. Returns a message on any startup failure (database, bind);
-    // nothing is left running in that case.
-    static std::expected<std::unique_ptr<Server>, std::string> start(const Config& config);
+    // nothing is left running in that case. `client` is the web client served
+    // over HTTP; its table must outlive the server.
+    static std::expected<std::unique_ptr<Server>, std::string> start(const Config& config,
+                                                                     StaticFiles client = {});
 
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;

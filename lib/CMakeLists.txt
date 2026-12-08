@@ -24,6 +24,7 @@ add_library(microdns STATIC
     src/record_type.cpp
     src/server.cpp
     src/startup_log.cpp
+    src/static_files.cpp
     src/version.cpp
     src/wire_bytes.cpp
     src/wire_name.cpp

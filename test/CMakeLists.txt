@@ -34,6 +34,7 @@ add_executable(microdns_tests
     record_test.cpp
     record_type_test.cpp
     startup_log_test.cpp
+    static_files_test.cpp
     version_test.cpp
     wire_bytes_test.cpp
     wire_name_test.cpp

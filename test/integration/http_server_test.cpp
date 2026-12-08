@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <array>
 #include <chrono>
 #include <format>
 #include <memory>
@@ -17,6 +18,7 @@
 #include "microdns/api.hpp"
 #include "microdns/http_server.hpp"
 #include "microdns/record_store.hpp"
+#include "microdns/static_files.hpp"
 
 using namespace microdns;
 using microdns::test::http_exchange;
@@ -27,8 +29,8 @@ namespace {
 
 class HttpServerTest : public ::testing::Test {
 protected:
-    void start(std::optional<std::string> key = std::nullopt) {
-        api_ = std::make_unique<Api>(store_, std::move(key));
+    void start(std::optional<std::string> key = std::nullopt, StaticFiles client = {}) {
+        api_ = std::make_unique<Api>(store_, std::move(key), Api::HealthCheck{}, nullptr, client);
         auto server = HttpServer::start(*api_, "127.0.0.1", 0);
         ASSERT_TRUE(server.has_value()) << server.error();
         server_ = std::move(*server);
@@ -51,6 +53,31 @@ TEST_F(HttpServerTest, ReportsEphemeralPortAndServesHealthz) {
     EXPECT_EQ(r->status, 200);
     EXPECT_EQ(r->header("content-type"), "application/json");
     EXPECT_EQ(json::parse(r->body), (json{{"status", "ok"}}));
+}
+
+TEST_F(HttpServerTest, ServesClientFilesWithoutKey) {
+    static constexpr std::array<StaticFile, 2> files{{
+        {"/index.html", "text/html; charset=utf-8", "<!doctype html><title>microdns</title>"},
+        {"/assets/index-abc123.js", "text/javascript; charset=utf-8", "console.log(1)"},
+    }};
+    start("s3cret", StaticFiles(files));
+
+    auto index = http_request(port(), "GET", "/");
+    ASSERT_TRUE(index);
+    EXPECT_EQ(index->status, 200);
+    EXPECT_EQ(index->header("content-type"), "text/html; charset=utf-8");
+    EXPECT_EQ(index->header("cache-control"), "no-cache");
+    EXPECT_EQ(index->body, "<!doctype html><title>microdns</title>");
+
+    auto script = http_request(port(), "GET", "/assets/index-abc123.js");
+    ASSERT_TRUE(script);
+    EXPECT_EQ(script->status, 200);
+    EXPECT_EQ(script->header("cache-control"), "public, max-age=31536000, immutable");
+    EXPECT_EQ(script->body, "console.log(1)");
+
+    auto api = http_request(port(), "GET", "/records");
+    ASSERT_TRUE(api);
+    EXPECT_EQ(api->status, 401);
 }
 
 TEST_F(HttpServerTest, PostThenGetWithQueryString) {
