@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -48,6 +51,18 @@ struct Connection {
 
     std::size_t pending() const { return out.size() - out_sent; }
 };
+
+// A datagram's destination address: `v4` on an IPv4 socket, `v6` (v4-mapped
+// for IPv4 clients) on an IPv6 one.
+struct LocalAddress {
+    in_addr v4{};
+    in6_addr v6{};
+    int ifindex = 0;
+};
+
+// Room for one IP_PKTINFO or IPV6_PKTINFO control message.
+constexpr std::size_t control_size =
+    std::max(CMSG_SPACE(sizeof(in_pktinfo)), CMSG_SPACE(sizeof(in6_pktinfo)));
 
 bool epoll_add(int epoll, int fd, std::uint32_t events) {
     epoll_event event{};
@@ -104,18 +119,28 @@ private:
         }
     }
 
-    // Answers queued datagrams. A response that cannot be sent right away is
-    // dropped; the client will retry.
+    // Answers queued datagrams. Each reply leaves from the address its query
+    // arrived at (spec §2), so a client of a wildcard bind sees the address it
+    // asked. A response that cannot be sent right away is dropped; the client
+    // will retry.
     void serve_udp() {
         for (int i = 0; i < udp_batch; ++i) {
             sockaddr_storage client{};
-            socklen_t length = sizeof client;
-            const ssize_t received =
-                ::recvfrom(udp_, buffer_.data(), buffer_.size(), MSG_DONTWAIT,
-                           reinterpret_cast<sockaddr*>(&client), &length);
+            iovec in{buffer_.data(), buffer_.size()};
+            alignas(cmsghdr) std::array<std::byte, control_size> control{};
+            msghdr message{};
+            message.msg_name = &client;
+            message.msg_namelen = sizeof client;
+            message.msg_iov = &in;
+            message.msg_iovlen = 1;
+            message.msg_control = control.data();
+            message.msg_controllen = control.size();
+            const ssize_t received = ::recvmsg(udp_, &message, MSG_DONTWAIT);
             if (received < 0) {
                 return; // EAGAIN, or an error reported for an earlier send
             }
+            const socklen_t length = message.msg_namelen;
+            const auto local = arrival_address(message, client.ss_family);
             try {
                 auto handled = handle_query(
                     index_, std::span(buffer_.data(), static_cast<std::size_t>(received)),
@@ -123,14 +148,89 @@ private:
                 if (!handled) {
                     continue;
                 }
-                ::sendto(udp_, handled->message.data(), handled->message.size(),
-                         MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&client),
-                         length);
+                send_reply(handled->message, client, length, local);
                 log(client, Transport::udp, *handled);
             } catch (...) {
                 // One bad query must not stop the server.
             }
         }
+    }
+
+    // The address a datagram was sent to, from its packet-info control
+    // message. On an IPv6 socket an IPv4 destination is returned v4-mapped.
+    static std::optional<LocalAddress> arrival_address(msghdr& message, int family) {
+        for (cmsghdr* c = CMSG_FIRSTHDR(&message); c != nullptr; c = CMSG_NXTHDR(&message, c)) {
+            if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_PKTINFO) {
+                in_pktinfo info{};
+                std::memcpy(&info, CMSG_DATA(c), sizeof info);
+                LocalAddress local;
+                if (family == AF_INET6) {
+                    local.v6.s6_addr[10] = 0xff;
+                    local.v6.s6_addr[11] = 0xff;
+                    std::memcpy(&local.v6.s6_addr[12], &info.ipi_addr, 4);
+                } else {
+                    local.v4 = info.ipi_addr;
+                }
+                local.ifindex = info.ipi_ifindex;
+                return local;
+            }
+            if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_PKTINFO) {
+                in6_pktinfo info{};
+                std::memcpy(&info, CMSG_DATA(c), sizeof info);
+                LocalAddress local;
+                local.v6 = info.ipi6_addr;
+                local.ifindex = static_cast<int>(info.ipi6_ifindex);
+                return local;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // Sends one datagram, from `local` when it is known. If the kernel
+    // refuses that source (say the address went away), the route picks one.
+    void send_reply(const std::vector<std::uint8_t>& reply, const sockaddr_storage& client,
+                    socklen_t length, const std::optional<LocalAddress>& local) {
+        iovec out{const_cast<std::uint8_t*>(reply.data()), reply.size()};
+        alignas(cmsghdr) std::array<std::byte, control_size> control{};
+        msghdr message{};
+        message.msg_name = const_cast<sockaddr_storage*>(&client);
+        message.msg_namelen = length;
+        message.msg_iov = &out;
+        message.msg_iovlen = 1;
+        if (local) {
+            message.msg_control = control.data();
+            message.msg_controllen = control.size();
+            cmsghdr* c = CMSG_FIRSTHDR(&message);
+            if (client.ss_family == AF_INET) {
+                in_pktinfo info{};
+                info.ipi_spec_dst = local->v4;
+                c->cmsg_level = IPPROTO_IP;
+                c->cmsg_type = IP_PKTINFO;
+                c->cmsg_len = CMSG_LEN(sizeof info);
+                std::memcpy(CMSG_DATA(c), &info, sizeof info);
+                message.msg_controllen = CMSG_SPACE(sizeof info);
+            } else {
+                in6_pktinfo info{};
+                info.ipi6_addr = local->v6;
+                // Only a link-local source needs the interface pinned; leave
+                // the rest to the routing table.
+                if (IN6_IS_ADDR_LINKLOCAL(&local->v6)) {
+                    info.ipi6_ifindex = static_cast<unsigned>(local->ifindex);
+                }
+                c->cmsg_level = IPPROTO_IPV6;
+                c->cmsg_type = IPV6_PKTINFO;
+                c->cmsg_len = CMSG_LEN(sizeof info);
+                std::memcpy(CMSG_DATA(c), &info, sizeof info);
+                message.msg_controllen = CMSG_SPACE(sizeof info);
+            }
+        }
+        if (::sendmsg(udp_, &message, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0 || !local ||
+            errno == EAGAIN || errno == EWOULDBLOCK) {
+            return;
+        }
+        message.msg_control = nullptr;
+        message.msg_controllen = 0;
+        ::sendmsg(udp_, &message, MSG_DONTWAIT | MSG_NOSIGNAL);
     }
 
     void accept_connections() {

@@ -11,7 +11,7 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 2: Hardening (§2)
 
-- [ ] UDP replies leave from the address the query arrived at (`IP_PKTINFO` / `IPV6_RECVPKTINFO` with `recvmsg` and `sendmsg`). Integration test on a host address other than the default.
+- [x] UDP replies leave from the address the query arrived at (`IP_PKTINFO` / `IPV6_RECVPKTINFO` with `recvmsg` and `sendmsg`). Integration test on a host address other than the default.
 - [ ] `MICRODNS_HTTP_BIND`, defaulting to `MICRODNS_BIND`; startup log shows both addresses.
 - [ ] `DnsServer` reports whether its thread is running; `/healthz` returns 503 when it is not.
 - [ ] AA only on local NOERROR and NXDOMAIN answers.

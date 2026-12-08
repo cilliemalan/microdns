@@ -48,6 +48,17 @@ std::optional<Bytes> udp_exchange(std::uint16_t port, const Bytes& packet,
                                   const std::string& address = "127.0.0.1",
                                   std::chrono::milliseconds timeout = std::chrono::seconds(2));
 
+// A UDP response and the address it came from (without the port).
+struct UdpReply {
+    Bytes message;
+    std::string source;
+};
+
+// Like udp_exchange, but also reports the response's source address.
+std::optional<UdpReply> udp_exchange_from(std::uint16_t port, const Bytes& packet,
+                                          const std::string& address,
+                                          std::chrono::milliseconds timeout = std::chrono::seconds(2));
+
 // A blocking TCP DNS client connection with a receive timeout.
 class TcpDnsClient {
 public:

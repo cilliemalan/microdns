@@ -260,6 +260,34 @@ TEST_F(DnsServerTest, DualStackServesIpv4AndIpv6) {
     EXPECT_TRUE(lines[1].starts_with("query client=[::1]:")) << lines[1];
 }
 
+// 127.0.0.2 is a host address other than the default 127.0.0.1: without
+// packet info the kernel would answer a wildcard socket's query from 127.0.0.1.
+TEST_F(DnsServerTest, UdpRepliesFromTheAddressTheQueryArrivedAt) {
+    auto server = DnsServer::start(index_, {.bind_address = "0.0.0.0", .port = 0});
+    ASSERT_TRUE(server.has_value()) << server.error();
+    for (const std::string address : {"127.0.0.1", "127.0.0.2"}) {
+        const auto reply =
+            microdns::test::udp_exchange_from((*server)->port(), make_query("api.test", A), address);
+        ASSERT_TRUE(reply) << address;
+        EXPECT_EQ(reply->source, address);
+        EXPECT_EQ(decode_result(reply->message)->answers.size(), 1u);
+    }
+}
+
+TEST_F(DnsServerTest, DualStackUdpRepliesFromTheAddressTheQueryArrivedAt) {
+    if (!ipv6_loopback_available()) {
+        GTEST_SKIP() << "no IPv6 loopback";
+    }
+    auto server = DnsServer::start(index_, {.bind_address = "::", .port = 0});
+    ASSERT_TRUE(server.has_value()) << server.error();
+    for (const std::string address : {"127.0.0.1", "127.0.0.2", "::1"}) {
+        const auto reply =
+            microdns::test::udp_exchange_from((*server)->port(), make_query("api.test", A), address);
+        ASSERT_TRUE(reply) << address;
+        EXPECT_EQ(reply->source, address);
+    }
+}
+
 TEST_F(DnsServerTest, ReportsBindFailures) {
     start();
     auto clash = DnsServer::start(index_, {.bind_address = "127.0.0.1", .port = port()});

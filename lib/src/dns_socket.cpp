@@ -64,6 +64,17 @@ std::expected<UniqueFd, int> bind_socket(const Endpoint& endpoint, int type) {
         ::setsockopt(fd.get(), IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off) != 0) {
         return std::unexpected(errno);
     }
+    // Ask for each datagram's destination address so the reply can be sent
+    // from it (spec §2). On a dual-stack socket IPv4 datagrams report it as a
+    // v4-mapped IPV6_PKTINFO.
+    if (type == SOCK_DGRAM && endpoint.family == AF_INET &&
+        ::setsockopt(fd.get(), IPPROTO_IP, IP_PKTINFO, &on, sizeof on) != 0) {
+        return std::unexpected(errno);
+    }
+    if (type == SOCK_DGRAM && endpoint.family == AF_INET6 &&
+        ::setsockopt(fd.get(), IPPROTO_IPV6, IPV6_RECVPKTINFO, &on, sizeof on) != 0) {
+        return std::unexpected(errno);
+    }
     if (type == SOCK_STREAM &&
         ::setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0) {
         return std::unexpected(errno);

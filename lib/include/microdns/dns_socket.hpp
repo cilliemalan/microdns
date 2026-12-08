@@ -18,7 +18,8 @@ struct DnsSockets {
 
 // Binds UDP and TCP sockets on `bind_address` (an IPv4 or IPv6 literal) and
 // `port`. An IPv6 address is bound with IPV6_V6ONLY off, so "::" is
-// dual-stack. TCP gets SO_REUSEADDR. With port 0 an ephemeral port is picked
+// dual-stack. UDP reports each datagram's destination address (IP_PKTINFO or
+// IPV6_RECVPKTINFO) for replying from it. TCP gets SO_REUSEADDR. With port 0 an ephemeral port is picked
 // that is free for both protocols. Fails with a message naming the address,
 // port and error.
 std::expected<DnsSockets, std::string> open_dns_sockets(const std::string& bind_address,

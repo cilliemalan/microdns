@@ -141,6 +141,44 @@ std::optional<Bytes> udp_exchange(std::uint16_t port, const Bytes& packet,
     return response;
 }
 
+std::optional<UdpReply> udp_exchange_from(std::uint16_t port, const Bytes& packet,
+                                          const std::string& address_text,
+                                          std::chrono::milliseconds timeout) {
+    const auto address = make_address(address_text, port);
+    if (!address) {
+        return std::nullopt;
+    }
+    const int fd = ::socket(address->family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return std::nullopt;
+    }
+    set_timeout(fd, timeout);
+    std::optional<UdpReply> reply;
+    if (::sendto(fd, packet.data(), packet.size(), 0,
+                 reinterpret_cast<const sockaddr*>(&address->storage), address->length) ==
+        static_cast<ssize_t>(packet.size())) {
+        Bytes buffer(65535);
+        sockaddr_storage source{};
+        socklen_t length = sizeof source;
+        const ssize_t received = ::recvfrom(fd, buffer.data(), buffer.size(), 0,
+                                            reinterpret_cast<sockaddr*>(&source), &length);
+        if (received >= 0) {
+            buffer.resize(static_cast<std::size_t>(received));
+            char text[INET6_ADDRSTRLEN] = {};
+            if (source.ss_family == AF_INET) {
+                ::inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in&>(source).sin_addr, text,
+                            sizeof text);
+            } else {
+                ::inet_ntop(AF_INET6, &reinterpret_cast<sockaddr_in6&>(source).sin6_addr, text,
+                            sizeof text);
+            }
+            reply = UdpReply{std::move(buffer), text};
+        }
+    }
+    ::close(fd);
+    return reply;
+}
+
 TcpDnsClient::TcpDnsClient(std::uint16_t port, const std::string& address_text,
                            std::chrono::milliseconds timeout) {
     const auto address = make_address(address_text, port);
