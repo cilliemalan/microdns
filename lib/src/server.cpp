@@ -1,6 +1,8 @@
 #include "microdns/server.hpp"
 
 #include <format>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace microdns {
@@ -17,7 +19,10 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
 
     DnsServer::Options dns_options{.bind_address = config.bind_address, .port = config.dns_port};
     if (config.log_queries) {
-        dns_options.log = write_log_line;
+        server->log_ = std::make_unique<LogQueue>(LogQueue::default_capacity, write_log_line);
+        dns_options.log = [log = server->log_.get()](std::string_view line) {
+            log->push(std::string(line));
+        };
     }
     auto dns = DnsServer::start(server->store_->index(), std::move(dns_options));
     if (!dns) {
@@ -47,6 +52,10 @@ void Server::stop() {
     }
     if (dns_) {
         dns_->stop();
+    }
+    // After the DNS thread, so every line it queued is written.
+    if (log_) {
+        log_->stop();
     }
 }
 

@@ -11,6 +11,7 @@ add_library(microdns STATIC
     src/dns_socket.cpp
     src/domain_name.cpp
     src/http_server.cpp
+    src/log_queue.cpp
     src/query_handler.cpp
     src/query_log.cpp
     src/record.cpp

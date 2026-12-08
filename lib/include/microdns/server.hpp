@@ -10,6 +10,7 @@
 #include "microdns/config.hpp"
 #include "microdns/dns_server.hpp"
 #include "microdns/http_server.hpp"
+#include "microdns/log_queue.hpp"
 #include "microdns/record_store.hpp"
 #include "microdns/startup_log.hpp"
 
@@ -40,7 +41,8 @@ public:
     // startup_log_lines() for this server's config and bound ports.
     std::vector<std::string> startup_log() const;
 
-    // Stops the HTTP loop and the DNS thread and joins both. Safe to call more
+    // Stops the HTTP loop and the DNS thread, joins both, then writes the
+    // remaining query log lines. Safe to call more
     // than once, from any thread other than the servers' own.
     void stop();
 
@@ -51,6 +53,8 @@ private:
     // Declared before the servers that use them, so they are destroyed last.
     std::unique_ptr<RecordStore> store_;
     std::unique_ptr<Api> api_;
+    // Stdout query log queue; null when the query log is off.
+    std::unique_ptr<LogQueue> log_;
     std::unique_ptr<DnsServer> dns_;
     std::unique_ptr<HttpServer> http_;
 };
