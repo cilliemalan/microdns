@@ -30,10 +30,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 4: SRV and PTR (§3.1)
 
-- [ ] `RecordType`, data types, validation and JSON for SRV and PTR.
-- [ ] Wire encoding: SRV with an uncompressed target, PTR with a compressed one.
-- [ ] Repository text encoding and round trip.
-- [ ] End-to-end tests over UDP and TCP.
+- [x] `RecordType`, data types, validation and JSON for SRV and PTR.
+- [x] Wire encoding: SRV with an uncompressed target, PTR with a compressed one.
+- [x] Repository text encoding and round trip.
+- [x] End-to-end tests over UDP and TCP.
 
 ## Phase 5: Query log API (§7)
 

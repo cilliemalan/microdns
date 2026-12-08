@@ -142,6 +142,14 @@ std::expected<WireName, std::string> decode_name(ByteReader& reader) {
     return name;
 }
 
+void encode_uncompressed(ByteWriter& writer, const WireName& name) {
+    for (const std::string& label : name.labels) {
+        writer.u8(static_cast<std::uint8_t>(label.size()));
+        writer.bytes(std::span(reinterpret_cast<const std::uint8_t*>(label.data()), label.size()));
+    }
+    writer.u8(0);
+}
+
 void NameCompressor::encode(ByteWriter& writer, const WireName& name) {
     for (std::size_t i = 0; i < name.labels.size(); ++i) {
         std::string key = suffix_key(name.labels, i);

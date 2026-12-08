@@ -15,6 +15,9 @@ using microdns::Ipv6Address;
 using microdns::MxData;
 using microdns::MxExchange;
 using microdns::NameCompressor;
+using microdns::PtrData;
+using microdns::SrvData;
+using microdns::SrvTarget;
 using microdns::RecordData;
 using microdns::TxtData;
 using microdns::WireName;
@@ -76,6 +79,20 @@ TEST(Rdata, EncodesAnMx) {
 
 TEST(Rdata, EncodesTheNullMxAsTheRoot) {
     EXPECT_EQ(rdata_of(MxData{0, MxExchange::null()}), (Bytes{0, 0, 0}));
+}
+
+TEST(Rdata, EncodesAnSrv) {
+    EXPECT_EQ(rdata_of(SrvData{1, 0x0203, 8080, SrvTarget::parse("web.test").value()}),
+              (Bytes{0, 1, 2, 3, 0x1f, 0x90, 3, 'w', 'e', 'b', 4, 't', 'e', 's', 't', 0}));
+}
+
+TEST(Rdata, EncodesAnSrvWithNoServiceAsTheRoot) {
+    EXPECT_EQ(rdata_of(SrvData{0, 0, 0, SrvTarget::null()}), (Bytes{0, 0, 0, 0, 0, 0, 0}));
+}
+
+TEST(Rdata, EncodesAPtrTarget) {
+    EXPECT_EQ(rdata_of(PtrData{name("host.test")}),
+              (Bytes{4, 'h', 'o', 's', 't', 4, 't', 'e', 's', 't', 0}));
 }
 
 TEST(Rdata, EncodesShortTxtAsOneCharacterString) {
@@ -165,4 +182,34 @@ TEST(ResourceRecord, EncodesMxWithType15) {
     EXPECT_EQ(reader.u16(), 9); // preference (2) + "mail" (5) + pointer (2)
     EXPECT_EQ(reader.u16(), 5);
     EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"mail", "test"}}));
+}
+
+TEST(ResourceRecord, NeverCompressesTheSrvTarget) {
+    ByteWriter writer;
+    NameCompressor compressor;
+    // The owner name already holds "web.test", which a compressed target would point to.
+    microdns::encode_resource_record(writer, compressor, WireName{{"_http", "_tcp", "web", "test"}}, 0,
+                                     SrvData{1, 2, 3, SrvTarget::parse("web.test").value()});
+    ByteReader reader(writer.data());
+    ASSERT_TRUE(microdns::decode_name(reader).has_value());
+    EXPECT_EQ(reader.u16(), 33);
+    reader.skip(6);
+    EXPECT_EQ(reader.u16(), 6 + 10); // three numbers + uncompressed "web.test"
+    reader.skip(6);
+    EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"web", "test"}}));
+    EXPECT_TRUE(reader.at_end());
+}
+
+TEST(ResourceRecord, CompressesThePtrTarget) {
+    ByteWriter writer;
+    NameCompressor compressor;
+    microdns::encode_resource_record(writer, compressor, WireName{{"1", "2", "0", "192", "in-addr", "arpa"}}, 0,
+                                     PtrData{name("host.in-addr.arpa")});
+    ByteReader reader(writer.data());
+    ASSERT_TRUE(microdns::decode_name(reader).has_value());
+    EXPECT_EQ(reader.u16(), 12);
+    reader.skip(6);
+    EXPECT_EQ(reader.u16(), 5 + 2); // "host" label + pointer to "in-addr.arpa"
+    EXPECT_EQ(microdns::decode_name(reader).value(), (WireName{{"host", "in-addr", "arpa"}}));
+    EXPECT_TRUE(reader.at_end());
 }

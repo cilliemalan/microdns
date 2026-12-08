@@ -48,6 +48,9 @@ struct WireName {
 // one was followed); on failure its position is unspecified.
 std::expected<WireName, std::string> decode_name(ByteReader& reader);
 
+// Writes a name without compression.
+void encode_uncompressed(ByteWriter& writer, const WireName& name);
+
 // Writes names into a message, compressing each against suffixes written
 // earlier through the same compressor (RFC 1035 §4.1.4). Suffixes are matched
 // case-insensitively. One compressor belongs to one message.

@@ -136,15 +136,15 @@ bool DomainName::is_descendant_of(const DomainName& ancestor) const {
            text_[text_.size() - a.size() - 1] == '.';
 }
 
-std::expected<MxExchange, std::string> MxExchange::parse(std::string_view text) {
+std::expected<NullableName, std::string> NullableName::parse(std::string_view text) {
     if (text == ".") {
-        return MxExchange::null();
+        return NullableName::null();
     }
     auto name = DomainName::parse(text, DomainName::Wildcard::forbidden);
     if (!name) {
         return std::unexpected(std::move(name.error()));
     }
-    return MxExchange(std::move(*name));
+    return NullableName(std::move(*name));
 }
 
 } // namespace microdns

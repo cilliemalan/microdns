@@ -68,6 +68,24 @@ struct MxData {
     friend bool operator==(const MxData&, const MxData&) = default;
 };
 
+// Data of an SRV record (RFC 2782): priority, weight, port and target
+// (possibly "." for "service not available").
+struct SrvData {
+    std::uint16_t priority;
+    std::uint16_t weight;
+    std::uint16_t port;
+    SrvTarget target;
+
+    friend bool operator==(const SrvData&, const SrvData&) = default;
+};
+
+// Data of a PTR record: a non-wildcard target name.
+struct PtrData {
+    DomainName target;
+
+    friend bool operator==(const PtrData&, const PtrData&) = default;
+};
+
 // Data of a TXT record: UTF-8 text of at most 4096 bytes, held joined. The
 // wire encoding splits it into 255-byte character strings.
 class TxtData {
@@ -87,7 +105,8 @@ private:
 };
 
 // The type-specific data of a record; the alternative determines the type.
-using RecordData = std::variant<Ipv4Address, Ipv6Address, CnameData, MxData, TxtData>;
+using RecordData =
+    std::variant<Ipv4Address, Ipv6Address, CnameData, MxData, TxtData, SrvData, PtrData>;
 
 RecordType record_type_of(const RecordData& data);
 

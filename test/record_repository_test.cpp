@@ -41,6 +41,13 @@ RecordData mx(std::uint16_t preference, std::string_view exchange) {
     return MxData{preference, ok(MxExchange::parse(exchange))};
 }
 
+RecordData srv(std::uint16_t priority, std::uint16_t weight, std::uint16_t port, std::string_view target) {
+    return SrvData{priority, weight, port, ok(SrvTarget::parse(target))};
+}
+RecordData ptr(std::string_view target) {
+    return PtrData{ok(DomainName::parse(target, DomainName::Wildcard::forbidden))};
+}
+
 RecordRepository memory() { return ok(RecordRepository::open(":memory:")); }
 
 // A temporary database path, removed (with its WAL files) on destruction.
@@ -98,6 +105,10 @@ TEST(RecordDataText, RoundTripsEveryType) {
         {mx(0, "."), "0 ."},
         {txt("hello world"), "hello world"},
         {txt(""), ""},
+        {srv(10, 60, 8080, "Web.Test."), "10 60 8080 web.test"},
+        {srv(0, 0, 0, "."), "0 0 0 ."},
+        {srv(65535, 65535, 65535, "t.test"), "65535 65535 65535 t.test"},
+        {ptr("Host.Test"), "host.test"},
     };
     for (const auto& [data, text] : cases) {
         EXPECT_EQ(record_data_to_text(data), text);
@@ -111,6 +122,14 @@ TEST(RecordDataText, RejectsInvalidText) {
     EXPECT_FALSE(record_data_from_text(RecordType::MX, "70000 mail.test"));
     EXPECT_FALSE(record_data_from_text(RecordType::MX, "x mail.test"));
     EXPECT_FALSE(record_data_from_text(RecordType::CNAME, "*.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1 2 t.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1 2 70000 t.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1 -2 3 t.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1  2 3 t.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1 2 3 *.t.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1 2 3 "));
+    EXPECT_FALSE(record_data_from_text(RecordType::PTR, "*.test"));
+    EXPECT_FALSE(record_data_from_text(RecordType::PTR, "."));
 }
 
 TEST(RecordRepository, NewMemoryDatabaseIsEmpty) {
@@ -126,10 +145,12 @@ TEST(RecordRepository, InsertReturnsDecimalIdsInOrderAndLoadsBack) {
         make("www.test", cname("api.test"), "bob"),
         make("test", mx(10, "mail.test"), {}, 300),
         make("test", txt("v=spf1 -all")),
+        make("_http._tcp.test", srv(10, 60, 8080, "web.test"), {}, 30),
+        make("1.2.0.192.in-addr.arpa", ptr("api.test")),
     };
     auto ids = ok(repo.insert(batch));
     ASSERT_EQ(ids.size(), batch.size());
-    EXPECT_EQ(ids, (std::vector<std::string>{"1", "2", "3", "4", "5"}));
+    EXPECT_EQ(ids, (std::vector<std::string>{"1", "2", "3", "4", "5", "6", "7"}));
 
     auto loaded = ok(repo.load_all());
     ASSERT_EQ(loaded.size(), batch.size());

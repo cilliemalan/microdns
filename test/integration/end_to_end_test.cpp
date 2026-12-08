@@ -39,9 +39,11 @@ namespace {
 
 constexpr std::uint16_t A = 1;
 constexpr std::uint16_t CNAME = 5;
+constexpr std::uint16_t PTR = 12;
 constexpr std::uint16_t MX = 15;
 constexpr std::uint16_t TXT = 16;
 constexpr std::uint16_t AAAA = 28;
+constexpr std::uint16_t SRV = 33;
 constexpr std::uint16_t ANY = 255;
 
 constexpr std::uint8_t NOERROR = 0;
@@ -237,6 +239,11 @@ protected:
             {{"name", "mail.test"}, {"type", "MX"}, {"preference", 10},
              {"exchange", "host.test"}},
             {{"name", "*.wild.test"}, {"type", "A"}, {"address", "192.0.2.99"}},
+            {{"name", "_http._tcp.host.test"}, {"type", "SRV"}, {"priority", 1}, {"weight", 2},
+             {"port", 8080}, {"target", "host.test"}},
+            {{"name", "_none._tcp.test"}, {"type", "SRV"}, {"priority", 0}, {"weight", 0},
+             {"port", 0}, {"target", "."}},
+            {{"name", "10.2.0.192.in-addr.arpa"}, {"type", "PTR"}, {"target", "host.test"}},
             {{"name", "a.b.deep.test"}, {"type", "A"}, {"address", "192.0.2.20"}},
         }));
     }
@@ -308,6 +315,28 @@ TEST_P(DnsEndToEndTest, Mx) {
     ASSERT_GE(rdata.size(), 3u);
     EXPECT_EQ(rdata[0], 0);
     EXPECT_EQ(rdata[1], 10);
+}
+
+TEST_P(DnsEndToEndTest, SrvTargetIsNotCompressed) {
+    // The owner name ends in "host.test", so a compressed target would be a pointer.
+    auto r = must_query("_http._tcp.host.test", SRV);
+    EXPECT_EQ(r.header.rcode, NOERROR);
+    ASSERT_EQ(r.answers.size(), 1u);
+    EXPECT_EQ(r.answers[0].type, SRV);
+    EXPECT_EQ(r.answers[0].rdata, (Bytes{0, 1, 0, 2, 0x1f, 0x90, 4, 'h', 'o', 's', 't', 4, 't', 'e', 's', 't', 0}));
+
+    auto none = must_query("_none._tcp.test", SRV);
+    ASSERT_EQ(none.answers.size(), 1u);
+    EXPECT_EQ(none.answers[0].rdata, (Bytes{0, 0, 0, 0, 0, 0, 0}));
+}
+
+TEST_P(DnsEndToEndTest, Ptr) {
+    auto r = must_query("10.2.0.192.IN-ADDR.arpa", PTR);
+    EXPECT_EQ(r.header.rcode, NOERROR);
+    ASSERT_EQ(r.answers.size(), 1u);
+    EXPECT_EQ(r.answers[0].type, PTR);
+    EXPECT_EQ(r.answers[0].name, "10.2.0.192.IN-ADDR.arpa");
+    EXPECT_EQ(r.answers[0].rdata, (Bytes{4, 'h', 'o', 's', 't', 4, 't', 'e', 's', 't', 0}));
 }
 
 TEST_P(DnsEndToEndTest, WildcardAnswersAreNamedAfterTheQuery) {

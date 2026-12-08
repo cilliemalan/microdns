@@ -77,12 +77,16 @@ std::span<const std::string_view> type_fields(RecordType type) {
     static constexpr std::array<std::string_view, 1> target{"target"};
     static constexpr std::array<std::string_view, 2> mx{"preference", "exchange"};
     static constexpr std::array<std::string_view, 1> text{"text"};
+    static constexpr std::array<std::string_view, 4> srv{"priority", "weight", "port", "target"};
     switch (type) {
     case RecordType::A:
     case RecordType::AAAA:
         return address;
     case RecordType::CNAME:
+    case RecordType::PTR:
         return target;
+    case RecordType::SRV:
+        return srv;
     case RecordType::MX:
         return mx;
     case RecordType::TXT:
@@ -103,6 +107,32 @@ std::expected<RecordData, std::string> to_data(std::expected<T, std::string> par
     return RecordData(std::move(*parsed));
 }
 
+// Reads a required 16-bit unsigned integer field.
+std::expected<std::uint16_t, std::string> get_u16(const json& object, std::string_view field) {
+    auto it = object.find(field);
+    if (it == object.end()) {
+        return std::unexpected(std::format("missing field '{}'", field));
+    }
+    auto value = get_integer(*it, field, 0, 65535);
+    if (!value) {
+        return std::unexpected(value.error());
+    }
+    return static_cast<std::uint16_t>(*value);
+}
+
+// Reads the required 'target' field as a non-wildcard name.
+std::expected<DomainName, std::string> get_target(const json& object) {
+    auto text = get_string(object, "target");
+    if (!text) {
+        return std::unexpected(text.error());
+    }
+    auto target = DomainName::parse(*text, DomainName::Wildcard::forbidden);
+    if (!target) {
+        return std::unexpected(std::format("target: {}", target.error()));
+    }
+    return std::move(*target);
+}
+
 std::expected<RecordData, std::string> parse_data(const json& object, RecordType type) {
     switch (type) {
     case RecordType::A: {
@@ -120,22 +150,44 @@ std::expected<RecordData, std::string> parse_data(const json& object, RecordType
         return to_data(Ipv6Address::parse(*text));
     }
     case RecordType::CNAME: {
+        auto target = get_target(object);
+        if (!target) {
+            return std::unexpected(target.error());
+        }
+        return RecordData(CnameData{std::move(*target)});
+    }
+    case RecordType::PTR: {
+        auto target = get_target(object);
+        if (!target) {
+            return std::unexpected(target.error());
+        }
+        return RecordData(PtrData{std::move(*target)});
+    }
+    case RecordType::SRV: {
+        auto priority = get_u16(object, "priority");
+        if (!priority) {
+            return std::unexpected(priority.error());
+        }
+        auto weight = get_u16(object, "weight");
+        if (!weight) {
+            return std::unexpected(weight.error());
+        }
+        auto port = get_u16(object, "port");
+        if (!port) {
+            return std::unexpected(port.error());
+        }
         auto text = get_string(object, "target");
         if (!text) {
             return std::unexpected(text.error());
         }
-        auto target = DomainName::parse(*text, DomainName::Wildcard::forbidden);
+        auto target = SrvTarget::parse(*text);
         if (!target) {
             return std::unexpected(std::format("target: {}", target.error()));
         }
-        return RecordData(CnameData{std::move(*target)});
+        return RecordData(SrvData{*priority, *weight, *port, std::move(*target)});
     }
     case RecordType::MX: {
-        auto it = object.find("preference");
-        if (it == object.end()) {
-            return std::unexpected("missing field 'preference'");
-        }
-        auto preference = get_integer(*it, "preference", 0, 65535);
+        auto preference = get_u16(object, "preference");
         if (!preference) {
             return std::unexpected(preference.error());
         }
@@ -147,7 +199,7 @@ std::expected<RecordData, std::string> parse_data(const json& object, RecordType
         if (!exchange) {
             return std::unexpected(std::format("exchange: {}", exchange.error()));
         }
-        return RecordData(MxData{static_cast<std::uint16_t>(*preference), std::move(*exchange)});
+        return RecordData(MxData{*preference, std::move(*exchange)});
     }
     case RecordType::TXT: {
         auto text = get_string(object, "text");
@@ -250,6 +302,13 @@ json record_to_json(const Record& record) {
             out["exchange"] = mx.exchange.str();
         }
         void operator()(const TxtData& t) const { out["text"] = t.text(); }
+        void operator()(const SrvData& srv) const {
+            out["priority"] = srv.priority;
+            out["weight"] = srv.weight;
+            out["port"] = srv.port;
+            out["target"] = srv.target.str();
+        }
+        void operator()(const PtrData& p) const { out["target"] = p.target.str(); }
     };
     std::visit(Visitor{out}, record.data);
     return out;

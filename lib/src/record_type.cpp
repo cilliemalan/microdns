@@ -8,12 +8,14 @@ namespace microdns {
 
 namespace {
 
-constexpr std::array<std::pair<RecordType, std::string_view>, 5> all_types{{
+constexpr std::array<std::pair<RecordType, std::string_view>, 7> all_types{{
     {RecordType::A, "A"},
     {RecordType::AAAA, "AAAA"},
     {RecordType::CNAME, "CNAME"},
     {RecordType::TXT, "TXT"},
     {RecordType::MX, "MX"},
+    {RecordType::SRV, "SRV"},
+    {RecordType::PTR, "PTR"},
 }};
 
 bool equals_ignoring_case(std::string_view text, std::string_view upper) {
@@ -46,7 +48,7 @@ std::expected<RecordType, std::string> parse_record_type(std::string_view text) 
                                          : std::format("\\x{:02x}", c);
     }
     return std::unexpected(std::format(
-        "unsupported record type '{}'; expected one of A, AAAA, CNAME, TXT, MX", shown));
+        "unsupported record type '{}'; expected one of A, AAAA, CNAME, TXT, MX, SRV, PTR", shown));
 }
 
 std::string_view to_string(RecordType type) {

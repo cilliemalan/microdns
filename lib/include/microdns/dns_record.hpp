@@ -16,6 +16,9 @@ inline constexpr std::size_t max_character_string = 255;
 // - CNAME: the target name; MX: preference, then the exchange (the root for
 //   the null MX). Both names are compressed through `compressor`, which
 //   RFC 3597 §4 permits for these well-known types.
+// - PTR: the target name, compressed likewise.
+// - SRV: priority, weight, port, then the target (the root for "."), never
+//   compressed (RFC 2782).
 // - TXT: the text split into character strings of at most 255 bytes each; an
 //   empty text becomes one empty character string.
 void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const RecordData& data);

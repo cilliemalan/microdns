@@ -29,6 +29,16 @@ struct RdataEncoder {
         }
     }
 
+    // RFC 2782: the target is never compressed.
+    void operator()(const SrvData& srv) const {
+        writer.u16(srv.priority);
+        writer.u16(srv.weight);
+        writer.u16(srv.port);
+        encode_uncompressed(writer, srv.target.is_null() ? WireName{} : WireName::from(srv.target.name()));
+    }
+
+    void operator()(const PtrData& ptr) const { compressor.encode(writer, ptr.target); }
+
     void operator()(const TxtData& txt) const {
         const std::string& text = txt.text();
         std::size_t pos = 0;

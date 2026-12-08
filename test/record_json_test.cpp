@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <format>
 #include <string>
 
 #include "microdns/record_json.hpp"
@@ -54,6 +55,56 @@ TEST(RecordFromJson, ParsesEveryType) {
 
     auto txt = parse_ok({{"name", "x.test"}, {"type", "TXT"}, {"text", "v=spf1 -all"}});
     EXPECT_EQ(std::get<TxtData>(txt.data).text(), "v=spf1 -all");
+
+    auto srv = parse_ok({{"name", "_http._tcp.api.test"}, {"type", "SRV"}, {"priority", 10},
+                         {"weight", 60}, {"port", 8080}, {"target", "Web.Test."}});
+    const auto& srv_data = std::get<SrvData>(srv.data);
+    EXPECT_EQ(srv.name.str(), "_http._tcp.api.test");
+    EXPECT_EQ(srv_data.priority, 10);
+    EXPECT_EQ(srv_data.weight, 60);
+    EXPECT_EQ(srv_data.port, 8080);
+    EXPECT_EQ(srv_data.target.str(), "web.test");
+
+    auto no_service = parse_ok({{"name", "_x._tcp.test"}, {"type", "srv"}, {"priority", 0},
+                                {"weight", 0}, {"port", 0}, {"target", "."}});
+    EXPECT_TRUE(std::get<SrvData>(no_service.data).target.is_null());
+
+    auto ptr = parse_ok({{"name", "1.2.0.192.in-addr.arpa"}, {"type", "PTR"}, {"target", "Host.Test."}});
+    EXPECT_EQ(std::get<PtrData>(ptr.data).target.str(), "host.test");
+}
+
+TEST(RecordFromJson, ValidatesSrvFields) {
+    const json base = {{"name", "_s._tcp.test"}, {"type", "SRV"}, {"priority", 1},
+                       {"weight", 2}, {"port", 3}, {"target", "t.test"}};
+    for (const char* field : {"priority", "weight", "port", "target"}) {
+        json missing = base;
+        missing.erase(field);
+        expect_error_contains(missing, std::format("'{}'", field));
+    }
+    for (const char* field : {"priority", "weight", "port"}) {
+        for (json value : {json(-1), json(65536), json("1"), json(1.5)}) {
+            json bad = base;
+            bad[field] = value;
+            expect_error_contains(bad, std::format("'{}'", field));
+        }
+        json max = base;
+        max[field] = 65535;
+        parse_ok(max);
+    }
+    json wildcard = base;
+    wildcard["target"] = "*.t.test";
+    expect_error_contains(wildcard, "target");
+    json extra = base;
+    extra["exchange"] = "m.test";
+    expect_error_contains(extra, "unexpected field 'exchange'");
+}
+
+TEST(RecordFromJson, ValidatesPtrTarget) {
+    expect_error_contains({{"name", "1.2.0.192.in-addr.arpa"}, {"type", "PTR"}}, "'target'");
+    expect_error_contains({{"name", "x.test"}, {"type", "PTR"}, {"target", "*.y.test"}}, "target");
+    parse_error({{"name", "x.test"}, {"type", "PTR"}, {"target", "."}});
+    expect_error_contains({{"name", "x.test"}, {"type", "PTR"}, {"target", "y.test"}, {"port", 1}},
+                          "unexpected field 'port'");
 }
 
 TEST(RecordFromJson, ReadsOptionalFieldsAndIgnoresId) {
@@ -125,7 +176,7 @@ TEST(RecordFromJson, RejectsOutOfRangeNumbers) {
 
 TEST(RecordFromJson, RejectsInvalidValues) {
     expect_error_contains({{"name", "bad name"}, {"type", "A"}, {"address", "192.0.2.1"}}, "name");
-    parse_error({{"name", "x.test"}, {"type", "SRV"}, {"address", "192.0.2.1"}});
+    parse_error({{"name", "x.test"}, {"type", "NS"}, {"address", "192.0.2.1"}});
     parse_error({{"name", "x.test"}, {"type", "A"}, {"address", "::1"}});
     parse_error({{"name", "x.test"}, {"type", "AAAA"}, {"address", "192.0.2.1"}});
     expect_error_contains({{"name", "x.test"}, {"type", "CNAME"}, {"target", "*.y.test"}}, "target");
@@ -159,6 +210,17 @@ TEST(RecordToJson, FormatsEachType) {
     auto long_text = std::string(600, 't');
     auto txt = record_to_json(parse_ok({{"name", "x.test"}, {"type", "TXT"}, {"text", long_text}}));
     EXPECT_EQ(txt["text"], long_text);
+
+    auto srv = parse_ok({{"name", "_s._tcp.test"}, {"type", "srv"}, {"priority", 1},
+                         {"weight", 2}, {"port", 3}, {"target", "."}});
+    srv.id = "9";
+    EXPECT_EQ(record_to_json(srv), (json{{"id", "9"}, {"name", "_s._tcp.test"}, {"type", "SRV"},
+                                         {"ttl", 0}, {"priority", 1}, {"weight", 2}, {"port", 3},
+                                         {"target", "."}}));
+
+    auto ptr = record_to_json(parse_ok({{"name", "1.2.0.192.in-addr.arpa"}, {"type", "ptr"}, {"target", "H.test"}}));
+    EXPECT_EQ(ptr["type"], "PTR");
+    EXPECT_EQ(ptr["target"], "h.test");
 }
 
 TEST(RecordToJson, OmitsAbsentOwner) {

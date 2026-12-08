@@ -89,6 +89,8 @@ TEST(RecordData, DeterminesType) {
     EXPECT_EQ(record_type_of(CnameData{name("x.test")}), RecordType::CNAME);
     EXPECT_EQ(record_type_of(MxData{10, ok(MxExchange::parse("mail.test"))}), RecordType::MX);
     EXPECT_EQ(record_type_of(ok(TxtData::parse("hi"))), RecordType::TXT);
+    EXPECT_EQ(record_type_of(SrvData{1, 2, 3, ok(SrvTarget::parse("t.test"))}), RecordType::SRV);
+    EXPECT_EQ(record_type_of(PtrData{name("x.test")}), RecordType::PTR);
 }
 
 TEST(Ttl, AcceptsRange) {

@@ -317,7 +317,7 @@ TEST_F(ApiListTest, Filters) {
 }
 
 TEST_F(ApiListTest, BadFiltersGet400) {
-    for (const char* target : {"/records?type=SRV", "/records?name=bad..name", "/records?owner=",
+    for (const char* target : {"/records?type=NS", "/records?name=bad..name", "/records?owner=",
                                "/records?bogus=1", "/records?all=true", "/records?name=a.test&name=c.test",
                                "/records?name=%zz"}) {
         auto r = call("GET", target);
@@ -373,7 +373,7 @@ TEST_F(ApiListTest, DeleteAll) {
 
 TEST_F(ApiListTest, DeleteRejectsBadCombinations) {
     for (const char* target : {"/records", "/records?all=true&owner=x", "/records?all=false",
-                               "/records?type=SRV", "/records?bogus=1", "/records?all=true&all=true"}) {
+                               "/records?type=NS", "/records?bogus=1", "/records?all=true&all=true"}) {
         auto r = call("DELETE", target);
         EXPECT_EQ(r.status, 400) << target;
         EXPECT_FALSE(error_of(r).empty());

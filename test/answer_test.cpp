@@ -27,6 +27,13 @@ RecordData mx(std::uint16_t preference, std::string_view exchange) {
     return MxData{preference, ok(MxExchange::parse(exchange))};
 }
 
+RecordData srv(std::uint16_t priority, std::uint16_t weight, std::uint16_t port, std::string_view target) {
+    return SrvData{priority, weight, port, ok(SrvTarget::parse(target))};
+}
+RecordData ptr(std::string_view target) {
+    return PtrData{ok(DomainName::parse(target, DomainName::Wildcard::forbidden))};
+}
+
 WireName wire(std::string_view text) {
     WireName name;
     std::size_t start = 0;
@@ -46,6 +53,8 @@ constexpr std::uint16_t AAAA = type_code(RecordType::AAAA);
 constexpr std::uint16_t CNAME = type_code(RecordType::CNAME);
 constexpr std::uint16_t MX = type_code(RecordType::MX);
 constexpr std::uint16_t TXT = type_code(RecordType::TXT);
+constexpr std::uint16_t SRV = type_code(RecordType::SRV);
+constexpr std::uint16_t PTR = type_code(RecordType::PTR);
 constexpr std::uint16_t SOA = 6;
 
 class AnswerTest : public ::testing::Test {
@@ -99,6 +108,13 @@ TEST_F(AnswerTest, EachStoredType) {
     EXPECT_EQ(ask("api.test", AAAA).records, std::vector{rr("api.test", 300, aaaa("2001:db8::1"))});
     EXPECT_EQ(ask("api.test", MX).records, std::vector{rr("api.test", 300, mx(10, "mail.test"))});
     EXPECT_EQ(ask("api.test", TXT).records, std::vector{rr("api.test", 300, txt("v=spf1"))});
+
+    add("_http._tcp.api.test", srv(10, 60, 8080, "api.test"));
+    add("1.2.0.192.in-addr.arpa", ptr("api.test"));
+    EXPECT_EQ(ask("_http._tcp.api.test", SRV).records,
+              std::vector{rr("_http._tcp.api.test", 300, srv(10, 60, 8080, "api.test"))});
+    EXPECT_EQ(ask("1.2.0.192.in-addr.arpa", PTR).records,
+              std::vector{rr("1.2.0.192.in-addr.arpa", 300, ptr("api.test"))});
 }
 
 TEST_F(AnswerTest, MissingTypeAtAnExistingNameIsNodata) {

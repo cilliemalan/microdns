@@ -170,9 +170,34 @@ std::string record_data_to_text(const RecordData& data) {
             return std::format("{} {}", mx.preference, mx.exchange.str());
         }
         std::string operator()(const TxtData& t) const { return t.text(); }
+        std::string operator()(const SrvData& srv) const {
+            return std::format("{} {} {} {}", srv.priority, srv.weight, srv.port, srv.target.str());
+        }
+        std::string operator()(const PtrData& p) const { return p.target.str(); }
     };
     return std::visit(Visitor{}, data);
 }
+
+namespace {
+
+// Splits off the leading space-separated 16-bit number of `text`, leaving the
+// rest in `text`.
+std::optional<std::uint16_t> take_u16(std::string_view& text) {
+    auto space = text.find(' ');
+    if (space == std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::uint16_t value = 0;
+    auto number = text.substr(0, space);
+    auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), value);
+    if (number.empty() || ec != std::errc() || end != number.data() + number.size()) {
+        return std::nullopt;
+    }
+    text.remove_prefix(space + 1);
+    return value;
+}
+
+} // namespace
 
 std::expected<RecordData, std::string> record_data_from_text(RecordType type, std::string_view text) {
     auto wrap = [](auto parsed) -> std::expected<RecordData, std::string> {
@@ -212,6 +237,27 @@ std::expected<RecordData, std::string> record_data_from_text(RecordType type, st
     }
     case RecordType::TXT:
         return wrap(TxtData::parse(text));
+    case RecordType::PTR: {
+        auto target = DomainName::parse(text, DomainName::Wildcard::forbidden);
+        if (!target) {
+            return std::unexpected(std::move(target.error()));
+        }
+        return RecordData(PtrData{std::move(*target)});
+    }
+    case RecordType::SRV: {
+        std::string_view rest = text;
+        auto priority = take_u16(rest);
+        auto weight = priority ? take_u16(rest) : std::nullopt;
+        auto port = weight ? take_u16(rest) : std::nullopt;
+        if (!port) {
+            return std::unexpected(std::format("invalid SRV data '{}'", text));
+        }
+        auto target = SrvTarget::parse(rest);
+        if (!target) {
+            return std::unexpected(std::move(target.error()));
+        }
+        return RecordData(SrvData{*priority, *weight, *port, std::move(*target)});
+    }
     }
     return std::unexpected("unsupported record type");
 }

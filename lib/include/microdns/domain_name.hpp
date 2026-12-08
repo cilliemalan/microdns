@@ -50,29 +50,34 @@ private:
     std::string text_;
 };
 
-// The exchange of an MX record: a non-wildcard name, or the null MX "."
-// (RFC 7505). The null form is only accepted through this parse path.
-class MxExchange {
+// A non-wildcard name, or the root "." standing for "none": the exchange of
+// an MX record (the null MX, RFC 7505) or the target of an SRV record
+// ("service not available", RFC 2782). The root is only accepted through
+// this parse path.
+class NullableName {
 public:
-    static std::expected<MxExchange, std::string> parse(std::string_view text);
+    static std::expected<NullableName, std::string> parse(std::string_view text);
 
-    static MxExchange null() { return MxExchange(std::nullopt); }
-    explicit MxExchange(DomainName name) : name_(std::move(name)) {}
+    static NullableName null() { return NullableName(std::nullopt); }
+    explicit NullableName(DomainName name) : name_(std::move(name)) {}
 
     bool is_null() const { return !name_.has_value(); }
 
-    // The exchange name; must not be called on a null MX.
+    // The name; must not be called on a null name.
     const DomainName& name() const { return *name_; }
 
-    // "." for a null MX, otherwise the normalised name.
+    // "." for a null name, otherwise the normalised name.
     std::string str() const { return is_null() ? std::string(".") : name_->str(); }
 
-    friend bool operator==(const MxExchange&, const MxExchange&) = default;
+    friend bool operator==(const NullableName&, const NullableName&) = default;
 
 private:
-    explicit MxExchange(std::optional<DomainName> name) : name_(std::move(name)) {}
+    explicit NullableName(std::optional<DomainName> name) : name_(std::move(name)) {}
 
     std::optional<DomainName> name_;
 };
+
+using MxExchange = NullableName;
+using SrvTarget = NullableName;
 
 } // namespace microdns

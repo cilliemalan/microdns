@@ -115,6 +115,8 @@ RecordType record_type_of(const RecordData& data) {
         RecordType operator()(const CnameData&) const { return RecordType::CNAME; }
         RecordType operator()(const MxData&) const { return RecordType::MX; }
         RecordType operator()(const TxtData&) const { return RecordType::TXT; }
+        RecordType operator()(const SrvData&) const { return RecordType::SRV; }
+        RecordType operator()(const PtrData&) const { return RecordType::PTR; }
     };
     return std::visit(Visitor{}, data);
 }
