@@ -1,110 +1,75 @@
-# microdns v1 implementation plan
+# microdns v2 implementation plan
 
-Work through the phases in order. Each step is small enough for one commit and is test-first: write the failing test, make it pass, then refactor. Section references (§) point to [v1-spec.md](v1-spec.md). After each phase, run `cmake --build --preset debug && ./build/debug/microdns_tests` (and, from phase 7 on, `./build/debug/microdns_integration_tests`).
+Work through the phases in order. Each step is small enough for one commit and is test-first. Section references (§) point to [v2-spec.md](v2-spec.md). After each phase, run `cmake --build --preset debug && ./build/debug/microdns_tests && ./build/debug/microdns_integration_tests`.
 
-## Phase 0: Project groundwork
+## Phase 1: CI and the v1 release (§10)
 
-- [x] Remove the placeholder `greeting.hpp`, `greeting.cpp` and `greeting_test.cpp`. Make `src/main.cpp` an empty `main` returning 0, so the build stays green.
-- [x] Add nlohmann/json via FetchContent, pinned to the latest release tag, and link it to `libmicrodns`.
-- [x] Add the SQLite amalgamation via FetchContent (release zip URL plus `URL_HASH`) as a static C library target. Compile it with `SQLITE_THREADSAFE=1`, `SQLITE_OMIT_LOAD_EXTENSION` and `SQLITE_DEFAULT_FOREIGN_KEYS=1`, and link it to `libmicrodns`.
-- [x] Add uSockets and uWebSockets via FetchContent, pinned to matching release tags. Build uSockets' C sources as a static library target with `LIBUS_NO_SSL`, and use uWebSockets headers with `UWS_NO_ZLIB`. Link both to `libmicrodns`. Confirm the flag names against the pinned versions.
-- [x] Add `project(... LANGUAGES C CXX)`, since SQLite and uSockets are C.
-- [x] Add a smoke test per dependency (parse a JSON string; open `:memory:` SQLite and run `SELECT 1`; construct a `uWS::App`) to prove the dependencies link.
-  - [x] nlohmann/json and SQLite (`test/dependencies_test.cpp`).
-  - [x] uWebSockets.
-- [x] Create the `test/integration/` directory and a `microdns_integration_tests` target (GoogleTest) with one trivial test.
-- [x] Update the Dockerfile to run `./build/microdns_integration_tests` after the unit tests. Verify with `docker build -t microdns .` (static musl link with all three dependencies).
-- [x] Update `CLAUDE.md` and `README.md` to describe the second test executable.
+- [ ] CI workflow: on push and pull request, build the debug preset with GCC 13, run both test executables, and run `docker build`.
+- [ ] Publish workflow: on a published release, build `linux/amd64` and `linux/arm64` and push to `ghcr.io/cilliemalan/microdns` with tags `X.Y.Z`, `X.Y` and `latest`.
+- [ ] README: how to pull the image from ghcr.
+- [ ] Release `v1.0.0` (done by the maintainer) and confirm the image runs.
 
-## Phase 1: Names (§2)
+## Phase 2: Hardening (§2)
 
-- [x] `DomainName` value type: parse from API text, normalise (lowercase, strip trailing dot), and validate labels (1–63 bytes, allowed characters) and total length (≤ 253). Reject the root name. Errors carry a human-readable message.
-- [x] Wildcard handling: `*` only as the entire leftmost label; `is_wildcard()`; a parse mode that forbids wildcards (for CNAME targets and MX exchanges).
-- [x] The special `.` (null MX) accepted only in a dedicated parse path for the MX exchange.
-- [x] Ancestor helpers: label iteration, `parent()`, and "is descendant of", used by the resolver.
+- [ ] UDP replies leave from the address the query arrived at (`IP_PKTINFO` / `IPV6_RECVPKTINFO` with `recvmsg` and `sendmsg`). Integration test on a host address other than the default.
+- [ ] `MICRODNS_HTTP_BIND`, defaulting to `MICRODNS_BIND`; startup log shows both addresses.
+- [ ] `DnsServer` reports whether its thread is running; `/healthz` returns 503 when it is not.
+- [ ] AA only on local NOERROR and NXDOMAIN answers.
+- [ ] `POST /records` returns 200 when nothing was stored.
+- [ ] Stdout log through a bounded queue and a writer thread; lines dropped when full; flushed on shutdown.
+- [ ] Remove the store's write mutex. Abort when an index insert fails after a commit.
+- [ ] Rename the `owner` parameter in `answer.cpp` so "owner" only means the record's **owner** label.
 
-## Phase 2: Record model and JSON (§3)
+## Phase 3: Replace record set (§3.2)
 
-- [x] `RecordType` enum (A, AAAA, CNAME, TXT, MX), case-insensitive parse, uppercase format, and the DNS numeric type codes.
-- [x] Type-specific data types: IPv4 address, IPv6 address (parse any form with `inet_pton`, format canonically with `inet_ntop`), CNAME target, MX (preference + exchange), TXT (text ≤ 4096 bytes).
-- [x] `Record`: id, name, type, ttl (0–2147483647, default 0), optional owner (1–255 characters), data.
-- [x] Equality for duplicate detection: owner, name, type and data, ignoring TTL and id.
-- [x] JSON → `Record` validation: exactly the fields for the type; reject missing, extra or wrongly typed fields with a clear message; treat `null` owner as no owner.
-- [x] `Record` → JSON: lowercase names, uppercase type, omit `owner` when absent, canonical IPv6, joined TXT.
+- [ ] Repository: delete a record set and insert its replacement in one transaction.
+- [ ] Index: swap a record set under one exclusive lock.
+- [ ] Store: `replace(name, type, records)` with duplicate collapsing and the CNAME rules checked against the result.
+- [ ] API: `PUT /records?name=&type=`, with 400 for missing parameters or mismatched records and 409 for conflicts.
+- [ ] Integration test: queries during a replace never see NXDOMAIN or an empty answer.
 
-## Phase 3: DNS wire format (§4.2, §4.4)
+## Phase 4: SRV and PTR (§3.1)
 
-- [x] Byte reader and writer helpers (big-endian u16/u32, bounds-checked).
-- [x] Header encode/decode (ID, flags, opcode, RCODE, section counts).
-- [x] Name decoding with compression pointers; reject pointer loops, forward-pointer abuse, and over-long names or labels.
-- [x] Name encoding with compression (map of name suffix → offset).
-- [x] Question decode/encode, unknown types and classes kept as raw numbers.
-- [x] RDATA encoding for A, AAAA, CNAME, MX and TXT (TXT split into 255-byte character strings).
-- [x] OPT record: parse from the additional section (UDP size, version, extended RCODE bits) and encode the response OPT (version 0, payload 1232); detect more than one OPT.
-- [x] `parse_query(bytes)` → parsed query, or "drop" (under 12 bytes or QR set), or a FORMERR result that carries the ID (and question if parsed).
-- [x] `encode_response(response, size_limit)` with truncation: if over the limit, set TC, keep the question, empty the answer section.
-- [x] Extended-RCODE support for BADVERS (upper bits in OPT).
+- [ ] `RecordType`, data types, validation and JSON for SRV and PTR.
+- [ ] Wire encoding: SRV with an uncompressed target, PTR with a compressed one.
+- [ ] Repository text encoding and round trip.
+- [ ] End-to-end tests over UDP and TCP.
 
-## Phase 4: In-memory index and answer logic (§3.2–3.3, §4.3)
+## Phase 5: Query log API (§7)
 
-- [x] `RecordIndex`: records by id, plus a lookup by name → type → records. Tracks which names have descendants with records, for empty non-terminals and the closest encloser.
-- [x] Index mutations: insert, remove by id, remove matching filters, remove all, plus listing by filters (name, type, owner). All under a `std::shared_mutex` (exclusive for writes, shared for reads).
-- [x] Duplicate lookup: find an existing record with the same owner, name, type and data.
-- [x] CNAME conflict checks: a CNAME next to another type → conflict; a CNAME with a different target → conflict. Check a batch against the index and against itself.
-- [x] Answer logic as a pure function over a read-locked index: exact match, empty non-terminal → NODATA, wildcard through the closest encloser, answers named after the query, NXDOMAIN.
-- [x] CNAME chasing: append the chain, follow local targets, up to 8 CNAMEs; a loop or more hops → SERVFAIL; RCODE taken from the final target.
-- [x] Type selection: the matching record set, ANY returns every record at the matched name, unstored types get NODATA or NXDOMAIN.
-- [x] Answer shaping: drop duplicate data across owners, and apply the lowest TTL in the set to every record.
-- [x] Full query pipeline: parsed query → REFUSED for non-QUERY opcodes and non-IN classes, BADVERS for EDNS version > 0, otherwise answer logic → encoded response with flags (QR, AA, RD copied, RA=0) and OPT when the query had one.
+- [ ] Bounded ring buffer of entries with sequence numbers, safe for one writer (DNS thread) and one reader (HTTP thread).
+- [ ] DNS thread records every answered query; `source` is `local` for now.
+- [ ] `MICRODNS_QUERY_LOG_SIZE`; `0` disables the buffer.
+- [ ] `GET /queries` with `name`, `type` and `after` filters; `DELETE /queries`; 404 when disabled.
+- [ ] Add `source=` to the stdout log line.
+- [ ] End-to-end test: query over DNS, then assert it through the API.
 
-## Phase 5: Persistence and the record store (§7, ADR 0001)
+## Phase 6: Zones and SOA (§4, §5)
 
-- [x] `RecordRepository` on SQLite: open a path or `:memory:`, set `PRAGMA user_version = 1` on a new database and refuse unknown versions, and use WAL mode for file databases.
-- [x] Schema: `records(id INTEGER PRIMARY KEY, owner TEXT NULL, name TEXT NOT NULL, type TEXT NOT NULL, ttl INTEGER NOT NULL, data TEXT NOT NULL)`, where `data` is the canonical text of the type-specific fields. Unique index on `(ifnull(owner, ''), name, type, data)`. Expose the id as a decimal string in the API.
-- [x] Repository operations: insert a batch in one transaction (returning ids), delete by id, delete by filters, delete all (returning counts), and load all.
-- [x] `RecordStore` façade (write-through): validate → check duplicates and CNAME conflicts → commit to SQLite → apply to the index. A failed commit leaves the index untouched. Arrays are all-or-nothing, and duplicates return the existing record.
-- [x] Startup load: rebuild the index from the repository; ids are stable across a reopen (test with a temporary file).
+- [ ] Schema version 2 with a zones table; in-place upgrade from version 1, tested with a v1 database file.
+- [ ] Zone set shared with the DNS thread: API zones plus config zones, with an enclosing-zone lookup.
+- [ ] `MICRODNS_ZONES` parsing and validation; startup log lists zones.
+- [ ] API: `PUT /zones/{name}`, `GET /zones`, `DELETE /zones/{name}` (409 for config zones).
+- [ ] `Response` gains an authority section; encoding and truncation handle it.
+- [ ] Synthesized SOA: in negative answers inside a zone, and as the answer to SOA and ANY queries at a zone's own name.
+- [ ] Answer logic: a zone's own name always exists; the wildcard closest-encloser search honours it.
+- [ ] Unit tests for nested zones, and for names outside every zone behaving as in v1.
 
-## Phase 6: HTTP API (§5)
+## Phase 7: Forwarding (§5, §6)
 
-- [x] Transport-independent API layer: `ApiRequest` (method, path, query string, headers, body) → `ApiResponse` (status, headers, JSON body), so it can be unit-tested without sockets.
-- [x] Auth check: constant-time comparison; 401 with `WWW-Authenticate: Bearer`; `/healthz` exempt; no key configured → open.
-- [x] Routing: 404 for unknown paths, 405 for wrong methods, 413 for bodies over 1 MiB, `{"error": ...}` bodies.
-- [x] `POST /records`: single object or array, 201 with records in input order, 400 for validation errors, 409 for conflicts.
-- [x] `GET /records` with filters, and `GET /records/{id}` (404 when unknown).
-- [x] `DELETE /records/{id}` → 204 or 404.
-- [x] `DELETE /records` with filters or `all=true`: 400 when there are no filters, or when `all` is combined with filters, or when the type is invalid; 200 `{"deleted": n}`.
-- [x] `GET /healthz` → `{"status": "ok"}`.
-- [x] uWebSockets adapter: collect request bodies (enforcing the 1 MiB cap), turn each into an `ApiRequest`, and write the `ApiResponse` back. Listen on the configured address and port; report the bound port (supports port 0).
+- [ ] `MICRODNS_UPSTREAM` parsing (IPv4, IPv6, optional ports); startup log lists upstreams.
+- [ ] Answer logic returns a decision: local answer, forward, or local CNAME chain then forward the target. No I/O.
+- [ ] Forwarder state machine, driven by events and a clock so it runs in unit tests against a fake upstream: random ID, per-query UDP socket, reply validation, 2-second timeout, next upstream, SERVFAIL when all fail.
+- [ ] TCP retry on a truncated upstream reply.
+- [ ] Wire the forwarder into the DNS epoll loop for UDP and TCP clients; relay replies with the client's ID; truncate for the client's UDP limit.
+- [ ] 1024 in-flight limit.
+- [ ] CNAME completion: append upstream answers to the local chain, upstream RCODE, AA=0, SERVFAIL on failure.
+- [ ] RA=1 on every response when an upstream is configured.
+- [ ] Query log `source` is `forwarded` where it applies.
+- [ ] Integration tests with a second in-process microdns as the upstream: forward, zone NXDOMAIN not forwarded, local records win, upstream down, CNAME to an upstream name.
 
-## Phase 7: DNS server and process wiring (§4.1, §4.5, §6, §8)
+## Phase 8: Shipping
 
-- [x] `Config::from_env(getter)`: parse every variable from §6 through an injectable getter, so it can be unit-tested; ports 0–65535; `MICRODNS_BIND` an IPv4 or IPv6 literal; empty API key counts as unset; errors name the variable.
-- [x] Socket setup: UDP and TCP on the bind address and port; `::` with `IPV6_V6ONLY=0` for dual-stack; `SO_REUSEADDR` on TCP; report the bound port (supports 0).
-- [x] `DnsServer` epoll loop on its own thread: UDP receive → query pipeline → send, using the client's size limit.
-- [x] TCP in the same loop: length-prefixed framing, several queries per connection, 10-second idle timeout, a 256-connection cap (accept and close beyond it), non-blocking partial reads and writes.
-- [x] Query log line (§4.5), switchable through config; written from the DNS thread without interleaving lines.
-- [x] Shutdown of the DNS thread through an `eventfd` in the epoll set, then join.
-- [x] `Server` (in the library): from a `Config`, open the repository, load the index, start the DNS thread and the HTTP loop, and expose the bound DNS and HTTP ports plus `stop()`. Startup failures (bind, database) reported as errors.
-- [x] Startup log lines: addresses and ports, auth enabled/disabled (never the key), database path or `in-memory`.
-- [x] `src/main.cpp`: block SIGTERM and SIGINT, read the config (exit 2 on error), start the `Server` (exit 1 on failure), wait for a signal on a dedicated thread, stop the server (stop the HTTP loop through `uWS::Loop::defer` by closing the listen socket), and exit 0.
-
-## Phase 8: Integration tests (§10)
-
-- [x] Test fixture: start a `Server` in-process with ports 0, an in-memory database, and an optional API key; stop it on teardown.
-- [x] Minimal test clients: a UDP and TCP DNS client (built from the library's wire-format code) and a small blocking HTTP/1.1 client over a socket.
-- [x] API end-to-end: add, list, get, delete by id, bulk delete by owner, delete all, 401 with and without the key, `/healthz` open.
-- [x] DNS end-to-end over UDP and TCP: A, AAAA, CNAME chain, TXT over 255 bytes, MX, wildcard, NXDOMAIN, NODATA, ANY.
-- [x] Add-then-query and delete-then-query: answers change immediately after the API call returns.
-- [x] Truncation: a large record set over UDP without EDNS → TC=1; the same over TCP → full answer.
-- [x] Persistence: start with a temporary database file, add records, stop, start again, and the records still resolve.
-- [x] Malformed packet → FORMERR; non-QUERY opcode → REFUSED.
-
-## Phase 9: Shipping
-
-- [x] Docker build: confirm both test executables run in the build stage and the static binary starts in the `scratch` image (`docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 microdns`).
-- [x] Manual smoke test against the container: add a record with `curl`, then resolve it with `dig @127.0.0.1 -p 5353`.
-- [x] Add a `/data` directory owned by 65534:65534 to the `scratch` image (create it in the build stage and `COPY --chown=65534:65534` it), so a new named volume mounted there inherits writable ownership.
-- [x] Persistence in the container: `-v microdns-data:/data -e MICRODNS_DB=/data/microdns.db`; records survive a container restart. Document in the README that bind mounts need to be writable by uid 65534.
-- [x] `docker stop` exits promptly (SIGTERM handled, no 10-second wait).
-- [x] README: usage, environment variables, API examples with `curl`, and how to point a container's DNS at microdns.
+- [ ] README: zones, forwarding, the query log API, new record types, new variables, and using microdns as a container's only resolver.
+- [ ] Manual smoke test against the container with a real upstream.
+- [ ] Release `v2.0.0` (done by the maintainer).

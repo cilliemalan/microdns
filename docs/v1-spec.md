@@ -1,6 +1,6 @@
 # microdns v1 specification
 
-microdns is a DNS server for development and testing. A developer application adds and removes **records** through an HTTP API, and microdns answers DNS queries for them. Terms in **bold** are defined in [GLOSSARY.md](../GLOSSARY.md). Features deliberately left out are listed in [v2.md](v2.md).
+microdns is a DNS server for development and testing. A developer application adds and removes **records** through an HTTP API, and microdns answers DNS queries for them. Terms in **bold** are defined in [GLOSSARY.md](../GLOSSARY.md). Features deliberately left out of v1 are specified in [v2-spec.md](v2-spec.md) or listed as deferred in [v2.md](v2.md).
 
 ## 1. Scope
 

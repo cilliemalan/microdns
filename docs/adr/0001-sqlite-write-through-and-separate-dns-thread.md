@@ -1,6 +1,6 @@
 # SQLite write-through store, in-memory index, DNS on its own thread
 
-Records persist in SQLite (`MICRODNS_DB`; an in-memory SQLite database when unset, so there is one code path). DNS queries are answered from an in-memory index guarded by a `std::shared_mutex`, never from SQLite directly. Every API write commits to SQLite first and then updates the index. The HTTP API runs on the uWebSockets event loop and is the only thread that touches SQLite. DNS runs on its own epoll thread serving UDP and TCP.
+Records persist in SQLite (`MICRODNS_DB`; an in-memory SQLite database when unset, so there is one code path). DNS queries are answered from an in-memory index guarded by a `std::shared_mutex`, never from SQLite directly. Every API write commits to SQLite first and then updates the index. The HTTP API runs on the uWebSockets event loop. SQLite is only ever touched by one thread at a time: the starting thread opens the database and loads the index before the servers start, and from then on only the HTTP thread uses it. DNS runs on its own epoll thread serving UDP and TCP.
 
 ## Considered Options
 

@@ -5,3 +5,5 @@ Any name can be added through the API without first registering a zone, and ther
 ## Consequences
 
 This must be revisited before upstream forwarding is built. Without zones, microdns cannot tell "a name in my test domain that has no records" (it should answer NXDOMAIN) from "a name on the internet" (it should forward), so a missing test name would be leaked to the upstream.
+
+Revisited in [ADR 0003](0003-zones-decide-only-what-is-missing.md): zones were added without restricting where records may be added.
