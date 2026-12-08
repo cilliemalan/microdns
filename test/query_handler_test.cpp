@@ -28,7 +28,7 @@ struct QueryOptions {
     Opcode opcode = Opcode::query;
     bool rd = true;
     std::uint16_t qclass = class_in;
-    std::optional<std::uint16_t> edns_payload; // adds an OPT record
+    std::optional<std::uint16_t> edns_payload = std::nullopt; // adds an OPT record
     std::uint8_t edns_version = 0;
 };
 
