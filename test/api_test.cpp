@@ -151,7 +151,6 @@ TEST_F(ApiTest, UnknownPathsGet404) {
 }
 
 TEST_F(ApiTest, WrongMethodsGet405) {
-    EXPECT_EQ(call("PUT", "/records").status, 405);
     EXPECT_EQ(call("PATCH", "/records").status, 405);
     EXPECT_EQ(call("POST", "/records/1").status, 405);
     EXPECT_EQ(call("PUT", "/records/1").status, 405);
@@ -380,4 +379,79 @@ TEST_F(ApiListTest, DeleteRejectsBadCombinations) {
         EXPECT_FALSE(error_of(r).empty());
     }
     EXPECT_EQ(store_.list().size(), 4u);
+}
+
+// --- PUT /records (replace a record set) ---
+
+TEST_F(ApiTest, PutReplacesTheRecordSet) {
+    json old = post(json::array({{{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"owner", "a"}},
+                                 {{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.2"}, {"owner", "b"}},
+                                 {{"name", "api.test"}, {"type", "TXT"}, {"text", "keep"}}}));
+
+    auto r = call("PUT", "/records?name=API.test&type=a",
+                  json::array({{{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.3"}, {"owner", "c"}},
+                               {{"name", "Api.Test."}, {"type", "a"}, {"address", "192.0.2.3"}, {"owner", "c"}},
+                               {{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.4"}}})
+                      .dump());
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    ASSERT_TRUE(r.body && r.body->is_array());
+    ASSERT_EQ(r.body->size(), 2u);
+    EXPECT_EQ((*r.body)[0]["address"], "192.0.2.3");
+    EXPECT_EQ((*r.body)[0]["owner"], "c");
+    EXPECT_EQ((*r.body)[1]["address"], "192.0.2.4");
+    EXPECT_FALSE((*r.body)[1].contains("owner"));
+    for (const auto& record : *r.body) {
+        for (const auto& o : old) {
+            EXPECT_NE(record["id"], o["id"]);
+        }
+    }
+
+    auto list = call("GET", "/records?name=api.test");
+    ASSERT_TRUE(list.body);
+    EXPECT_EQ(list.body->size(), 3u);
+}
+
+TEST_F(ApiTest, PutEmptyArrayDeletesTheSet) {
+    post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    auto r = call("PUT", "/records?name=api.test&type=A", "[]");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, json::array());
+    EXPECT_TRUE(store_.list().empty());
+}
+
+TEST_F(ApiTest, PutNeedsNameAndTypeOnly) {
+    const std::string body = "[]";
+    for (const char* target : {"/records", "/records?name=api.test", "/records?type=A",
+                               "/records?name=api.test&type=A&owner=x", "/records?name=api.test&type=A&all=true",
+                               "/records?name=api.test&type=BOGUS", "/records?name=api.test&name=b.test&type=A"}) {
+        auto r = call("PUT", target, body);
+        EXPECT_EQ(r.status, 400) << target;
+        EXPECT_FALSE(error_of(r).empty()) << target;
+    }
+}
+
+TEST_F(ApiTest, PutRejectsBadBodiesAndChangesNothing) {
+    post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    const std::string target = "/records?name=api.test&type=A";
+    for (const std::string& body : {std::string("nope"),
+                                   std::string(R"({"name":"api.test","type":"A","address":"192.0.2.2"})"),
+                                   std::string(R"([{"name":"api.test","type":"A"}])"),
+                                   std::string(R"([{"name":"web.test","type":"A","address":"192.0.2.2"}])"),
+                                   std::string(R"([{"name":"api.test","type":"TXT","text":"t"}])")}) {
+        auto r = call("PUT", target, body);
+        EXPECT_EQ(r.status, 400) << body;
+        EXPECT_FALSE(error_of(r).empty()) << body;
+    }
+    auto listed = store_.list();
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_EQ(listed[0].data, RecordData(*Ipv4Address::parse("192.0.2.1")));
+}
+
+TEST_F(ApiTest, PutCnameConflictGets409) {
+    post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    auto r = call("PUT", "/records?name=api.test&type=CNAME",
+                  R"([{"name":"api.test","type":"CNAME","target":"web.test"}])");
+    EXPECT_EQ(r.status, 409);
+    EXPECT_FALSE(error_of(r).empty());
+    EXPECT_EQ(store_.list().size(), 1u);
 }

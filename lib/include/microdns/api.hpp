@@ -65,6 +65,7 @@ public:
 private:
     ApiResponse post_records(const ApiRequest& request) const;
     ApiResponse get_records(const ApiRequest& request) const;
+    ApiResponse put_records(const ApiRequest& request) const;
     ApiResponse delete_records(const ApiRequest& request) const;
     ApiResponse get_record(std::string_view id) const;
     ApiResponse delete_record(std::string_view id) const;

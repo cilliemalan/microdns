@@ -61,6 +61,16 @@ const Record* RecordIndex::Reader::find_duplicate(const Record& record) const {
 
 std::expected<void, std::string> RecordIndex::Reader::check_cname_conflicts(
     std::span<const Record> batch) const {
+    return index_->check_cname_conflicts_unlocked(batch, nullptr, RecordType::A);
+}
+
+std::expected<void, std::string> RecordIndex::Reader::check_cname_conflicts(
+    const DomainName& name, RecordType type, std::span<const Record> records) const {
+    return index_->check_cname_conflicts_unlocked(records, &name, type);
+}
+
+std::expected<void, std::string> RecordIndex::check_cname_conflicts_unlocked(
+    std::span<const Record> batch, const DomainName* replaced_name, RecordType replaced_type) const {
     // The CNAME target and the non-CNAME types at each name the batch touches,
     // seeded from the index and then extended record by record.
     struct NameState {
@@ -73,9 +83,10 @@ std::expected<void, std::string> RecordIndex::Reader::check_cname_conflicts(
         auto [it, inserted] = states.try_emplace(record.name);
         NameState& state = it->second;
         if (inserted) {
-            if (const TypeMap* types = records_at(record.name)) {
-                for (const auto& [type, set] : *types) {
-                    if (set.empty()) {
+            const bool replacing = replaced_name != nullptr && *replaced_name == record.name;
+            if (auto found = by_name_.find(record.name); found != by_name_.end()) {
+                for (const auto& [type, set] : found->second) {
+                    if (set.empty() || (replacing && type == replaced_type)) {
                         continue;
                     }
                     if (type == RecordType::CNAME) {
@@ -169,6 +180,37 @@ bool RecordIndex::insert(std::vector<Record> records) {
         if (!can_insert(record) || !ids.insert(record.id).second) {
             return false;
         }
+    }
+    for (Record& record : records) {
+        insert_unlocked(std::move(record));
+    }
+    return true;
+}
+
+bool RecordIndex::replace(const DomainName& name, RecordType type, std::vector<Record> records) {
+    std::unique_lock lock(mutex_);
+    std::set<std::string_view> ids;
+    for (const Record& record : records) {
+        if (record.name != name || record.type() != type || record.id.empty() ||
+            !ids.insert(record.id).second) {
+            return false;
+        }
+        if (auto it = by_id_.find(record.id);
+            it != by_id_.end() && (it->second.name != name || it->second.type() != type)) {
+            return false;
+        }
+    }
+
+    std::vector<std::string> old_ids;
+    if (auto name_it = by_name_.find(name); name_it != by_name_.end()) {
+        if (auto type_it = name_it->second.find(type); type_it != name_it->second.end()) {
+            for (const Record* record : type_it->second) {
+                old_ids.push_back(record->id);
+            }
+        }
+    }
+    for (const std::string& id : old_ids) {
+        erase_unlocked(by_id_.find(id));
     }
     for (Record& record : records) {
         insert_unlocked(std::move(record));

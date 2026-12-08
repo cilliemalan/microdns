@@ -18,6 +18,7 @@ namespace microdns {
 // Why a store write failed.
 struct StoreError {
     enum class Kind {
+        invalid,  // The request itself is wrong: HTTP 400.
         conflict, // A CNAME rule (spec §3.3) would be broken: HTTP 409.
         storage,  // SQLite failed to commit: HTTP 500.
     };
@@ -62,6 +63,16 @@ public:
     // SQLite has already committed.
     std::expected<std::vector<Record>, StoreError> add(std::span<const Record> records,
                                                        std::size_t* stored = nullptr);
+
+    // Replaces the record set at `name` and `type`, whatever the owners, with
+    // `records` (v2 spec §3.2), all-or-nothing. Duplicates within `records`
+    // collapse to the first; input ids are ignored and every stored record
+    // gets a new id. An empty `records` deletes the set. Returns the new set
+    // in input order. Fails with `invalid` if a record has another name or
+    // type, and with `conflict` if the result breaks a CNAME rule. Aborts the
+    // process if the index rejects what SQLite has already committed.
+    std::expected<std::vector<Record>, StoreError> replace(const DomainName& name, RecordType type,
+                                                           std::span<const Record> records);
 
     // The record with this id, if any.
     std::optional<Record> get(std::string_view id) const;

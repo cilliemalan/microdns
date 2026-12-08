@@ -22,11 +22,11 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 3: Replace record set (§3.2)
 
-- [ ] Repository: delete a record set and insert its replacement in one transaction.
-- [ ] Index: swap a record set under one exclusive lock.
-- [ ] Store: `replace(name, type, records)` with duplicate collapsing and the CNAME rules checked against the result.
-- [ ] API: `PUT /records?name=&type=`, with 400 for missing parameters or mismatched records and 409 for conflicts.
-- [ ] Integration test: queries during a replace never see NXDOMAIN or an empty answer.
+- [x] Repository: delete a record set and insert its replacement in one transaction.
+- [x] Index: swap a record set under one exclusive lock.
+- [x] Store: `replace(name, type, records)` with duplicate collapsing and the CNAME rules checked against the result.
+- [x] API: `PUT /records?name=&type=`, with 400 for missing parameters or mismatched records and 409 for conflicts.
+- [x] Integration test: queries during a replace never see NXDOMAIN or an empty answer.
 
 ## Phase 4: SRV and PTR (§3.1)
 

@@ -1,6 +1,7 @@
 #include "microdns/record_store.hpp"
 
 #include <cstdlib>
+#include <format>
 #include <iostream>
 #include <utility>
 
@@ -88,6 +89,48 @@ std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const 
         result.push_back(existing[i] ? std::move(*existing[i]) : fresh[fresh_slot[i]]);
     }
     return result;
+}
+
+std::expected<std::vector<Record>, StoreError> RecordStore::replace(const DomainName& name,
+                                                                    RecordType type,
+                                                                    std::span<const Record> records) {
+    std::vector<Record> fresh;
+    for (const Record& record : records) {
+        if (record.name != name || record.type() != type) {
+            return std::unexpected(StoreError{
+                StoreError::Kind::invalid,
+                std::format("record {} {} does not belong to the record set {} {}", record.name.str(),
+                            to_string(record.type()), name.str(), to_string(type))});
+        }
+        bool repeated = false;
+        for (const Record& kept : fresh) {
+            repeated = repeated || is_duplicate(kept, record);
+        }
+        if (!repeated) {
+            fresh.push_back(record);
+            fresh.back().id.clear();
+        }
+    }
+    {
+        auto reader = index_->read();
+        if (auto checked = reader.check_cname_conflicts(name, type, fresh); !checked) {
+            return std::unexpected(StoreError{StoreError::Kind::conflict, std::move(checked.error())});
+        }
+    }
+
+    auto replaced = repository_.replace(name, type, fresh);
+    if (!replaced) {
+        return std::unexpected(StoreError{StoreError::Kind::storage, std::move(replaced.error())});
+    }
+    for (std::size_t i = 0; i < fresh.size(); ++i) {
+        fresh[i].id = std::move(replaced->ids[i]);
+    }
+    if (!index_->replace(name, type, fresh)) {
+        std::cerr << "fatal: a committed record set replacement does not fit the index; "
+                     "the index no longer matches the database\n";
+        std::abort();
+    }
+    return fresh;
 }
 
 std::optional<Record> RecordStore::get(std::string_view id) const {

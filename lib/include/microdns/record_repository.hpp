@@ -48,6 +48,19 @@ public:
     // returns the assigned ids in input order. Nothing is stored on failure.
     std::expected<std::vector<std::string>, std::string> insert(std::span<const Record> records);
 
+    // What replace() did: how many records it deleted, and the ids of the
+    // inserted records in input order.
+    struct Replaced {
+        std::size_t removed = 0;
+        std::vector<std::string> ids;
+    };
+
+    // In one transaction, deletes every record with this name and type
+    // (whatever its owner) and inserts `records` (their ids are ignored).
+    // Nothing changes on failure.
+    std::expected<Replaced, std::string> replace(const DomainName& name, RecordType type,
+                                                 std::span<const Record> records);
+
     // Deletes the record with this id. Returns false if there was none
     // (including ids that are not decimal integers).
     std::expected<bool, std::string> remove(std::string_view id);
@@ -63,6 +76,9 @@ public:
 
 private:
     explicit RecordRepository(sqlite3* db) : db_(db) {}
+
+    // Inserts rows inside the caller's transaction and returns their ids.
+    std::expected<std::vector<std::string>, std::string> insert_rows(std::span<const Record> records);
 
     sqlite3* db_ = nullptr;
 };

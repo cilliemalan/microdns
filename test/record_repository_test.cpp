@@ -160,6 +160,63 @@ TEST(RecordRepository, UniqueIndexRejectsDuplicatesAndRollsBackTheBatch) {
     EXPECT_EQ(ok(repo.load_all()).size(), 2u);
 }
 
+TEST(RecordRepository, ReplaceSwapsTheSetWhateverTheOwner) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("api.test", a("192.0.2.1"), "alice"),
+                               make("api.test", a("192.0.2.2")),
+                               make("api.test", txt("keep")),
+                               make("other.test", a("192.0.2.9"))}));
+
+    auto replaced = ok(repo.replace(ok(DomainName::parse("api.test")), RecordType::A,
+                                    std::vector{make("api.test", a("192.0.2.3"), "bob", 30),
+                                                make("api.test", a("192.0.2.4"))}));
+    EXPECT_EQ(replaced.removed, 2u);
+    EXPECT_EQ(replaced.ids, (std::vector<std::string>{"5", "6"}));
+
+    auto all = ok(repo.load_all());
+    ASSERT_EQ(all.size(), 4u);
+    EXPECT_EQ(all[0].data, txt("keep"));
+    EXPECT_EQ(all[1].data, a("192.0.2.9"));
+    EXPECT_EQ(all[2].id, "5");
+    EXPECT_EQ(all[2].data, a("192.0.2.3"));
+    EXPECT_EQ(all[2].owner, ok(Owner::parse("bob")));
+    EXPECT_EQ(all[2].ttl, 30u);
+    EXPECT_EQ(all[3].data, a("192.0.2.4"));
+}
+
+TEST(RecordRepository, ReplaceWithNothingDeletesTheSet) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("api.test", a("192.0.2.1")), make("api.test", txt("keep"))}));
+    auto replaced = ok(repo.replace(ok(DomainName::parse("api.test")), RecordType::A, {}));
+    EXPECT_EQ(replaced.removed, 1u);
+    EXPECT_TRUE(replaced.ids.empty());
+    auto all = ok(repo.load_all());
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_EQ(all[0].data, txt("keep"));
+}
+
+TEST(RecordRepository, ReplaceCanReinsertTheRecordsItDeletes) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("api.test", a("192.0.2.1"))}));
+    auto replaced = ok(repo.replace(ok(DomainName::parse("api.test")), RecordType::A,
+                                    std::vector{make("api.test", a("192.0.2.1"))}));
+    EXPECT_EQ(replaced.removed, 1u);
+    EXPECT_EQ(replaced.ids, (std::vector<std::string>{"2"}));
+}
+
+TEST(RecordRepository, FailedReplaceChangesNothing) {
+    auto repo = memory();
+    ok(repo.insert(std::vector{make("api.test", a("192.0.2.1"))}));
+    // Two identical records break the unique index, so the insert half fails
+    // and the delete half must roll back with it.
+    auto result = repo.replace(ok(DomainName::parse("api.test")), RecordType::A,
+                               std::vector{make("api.test", a("192.0.2.2")), make("api.test", a("192.0.2.2"))});
+    EXPECT_FALSE(result);
+    auto all = ok(repo.load_all());
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_EQ(all[0].data, a("192.0.2.1"));
+}
+
 TEST(RecordRepository, RemoveById) {
     auto repo = memory();
     auto ids = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1")), make("b.test", a("192.0.2.2"))}));

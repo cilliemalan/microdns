@@ -40,7 +40,15 @@ ApiResponse error(int status, std::string_view message) {
 }
 
 ApiResponse store_error(const StoreError& e) {
-    return error(e.kind == StoreError::Kind::conflict ? 409 : 500, e.message);
+    switch (e.kind) {
+    case StoreError::Kind::invalid:
+        return error(400, e.message);
+    case StoreError::Kind::conflict:
+        return error(409, e.message);
+    case StoreError::Kind::storage:
+        break;
+    }
+    return error(500, e.message);
 }
 
 int hex_value(char c) {
@@ -240,7 +248,7 @@ ApiResponse Api::handle(const ApiRequest& request) const {
     }
 
     if (is_collection) {
-        if (method != "GET" && method != "POST" && method != "DELETE") {
+        if (method != "GET" && method != "POST" && method != "PUT" && method != "DELETE") {
             return error(405, "method not allowed");
         }
     } else if (method != "GET" && method != "DELETE") {
@@ -257,6 +265,9 @@ ApiResponse Api::handle(const ApiRequest& request) const {
         }
         if (method == "GET") {
             return get_records(request);
+        }
+        if (method == "PUT") {
+            return put_records(request);
         }
         return delete_records(request);
     }
@@ -306,6 +317,49 @@ ApiResponse Api::post_records(const ApiRequest& request) const {
         result.push_back(record_to_json(record));
     }
     return json_response(status, std::move(result));
+}
+
+ApiResponse Api::put_records(const ApiRequest& request) const {
+    auto query = parse_records_query(request.query, false);
+    if (!query) {
+        return error(400, query.error());
+    }
+    if (!query->filter.name || !query->filter.type || query->filter.owner) {
+        return error(400, "PUT /records takes exactly the query parameters 'name' and 'type'");
+    }
+    const DomainName& name = *query->filter.name;
+    const RecordType type = *query->filter.type;
+
+    json body = json::parse(request.body, nullptr, false);
+    if (body.is_discarded()) {
+        return error(400, "request body is not valid JSON");
+    }
+    if (!body.is_array()) {
+        return error(400, "request body must be an array of record objects");
+    }
+    std::vector<Record> records;
+    records.reserve(body.size());
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        auto record = record_from_json(body[i]);
+        if (!record) {
+            return error(400, std::format("record {}: {}", i, record.error()));
+        }
+        if (record->name != name || record->type() != type) {
+            return error(400, std::format("record {}: name and type must be {} {}", i, name.str(),
+                                          to_string(type)));
+        }
+        records.push_back(std::move(*record));
+    }
+
+    auto replaced = store_->replace(name, type, records);
+    if (!replaced) {
+        return store_error(replaced.error());
+    }
+    json result = json::array();
+    for (const auto& record : *replaced) {
+        result.push_back(record_to_json(record));
+    }
+    return json_response(200, std::move(result));
 }
 
 ApiResponse Api::get_records(const ApiRequest& request) const {

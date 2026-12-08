@@ -6,10 +6,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -382,6 +385,43 @@ TEST_F(EndToEndTest, AddThenQueryAndDeleteThenQuery) {
     ASSERT_EQ(query(Transport::udp, "bulk.test", A)->answers.size(), 1u);
     EXPECT_EQ(api("DELETE", "/records?owner=o").status, 200);
     EXPECT_EQ(query(Transport::udp, "bulk.test", A)->header.rcode, NXDOMAIN);
+}
+
+TEST_F(EndToEndTest, QueriesDuringAReplaceAlwaysSeeARecordSet) {
+    start();
+    add({{"name", "swap.test"}, {"type", "A"}, {"address", "192.0.2.0"}});
+
+    std::atomic<bool> done{false};
+    std::atomic<int> answered{0};
+    std::atomic<int> failures{0};
+    std::thread querier([&] {
+        while (!done) {
+            auto result = query(Transport::udp, "swap.test", A);
+            if (!result || result->header.rcode != NOERROR || result->answers.empty()) {
+                ++failures;
+            } else {
+                ++answered;
+            }
+        }
+    });
+
+    for (int i = 1; i <= 200; ++i) {
+        const json records = json::array({
+            {{"name", "swap.test"}, {"type", "A"}, {"address", std::format("192.0.2.{}", i)}},
+            {{"name", "swap.test"}, {"type", "A"}, {"address", std::format("198.51.100.{}", i)}},
+        });
+        auto response = api("PUT", "/records?name=swap.test&type=A", records.dump());
+        ASSERT_EQ(response.status, 200) << response.body;
+    }
+    done = true;
+    querier.join();
+
+    EXPECT_EQ(failures, 0);
+    EXPECT_GT(answered, 0);
+    auto last = query(Transport::udp, "swap.test", A);
+    ASSERT_TRUE(last);
+    ASSERT_EQ(last->answers.size(), 2u);
+    EXPECT_EQ(json::parse(api("GET", "/records?name=swap.test").body).size(), 2u);
 }
 
 // ---------------------------------------------------------------------------

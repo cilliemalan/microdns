@@ -73,6 +73,12 @@ public:
         // human-readable message.
         std::expected<void, std::string> check_cname_conflicts(std::span<const Record> batch) const;
 
+        // Checks the CNAME rules for replacing the record set at `name` and
+        // `type` with `records` (v2 spec §3.2): the existing set is left out
+        // and `records` checked against what else is at the name.
+        std::expected<void, std::string> check_cname_conflicts(const DomainName& name, RecordType type,
+                                                               std::span<const Record> records) const;
+
     private:
         friend class RecordIndex;
         explicit Reader(const RecordIndex& index) : index_(&index), lock_(index.mutex_) {}
@@ -93,6 +99,12 @@ public:
     bool insert(Record record);
     bool insert(std::vector<Record> records);
 
+    // Swaps the record set at `name` and `type` for `records` under one
+    // exclusive lock, so no reader sees the name with neither set. Returns
+    // false (and changes nothing) if a record has another name or type, or
+    // an id that is empty, repeated, or held by a record outside the set.
+    bool replace(const DomainName& name, RecordType type, std::vector<Record> records);
+
     // Removes the record with this id and returns it, or nullopt if unknown.
     std::optional<Record> remove(std::string_view id);
 
@@ -112,6 +124,8 @@ private:
     };
 
     bool can_insert(const Record& record) const;
+    std::expected<void, std::string> check_cname_conflicts_unlocked(
+        std::span<const Record> batch, const DomainName* replaced_name, RecordType replaced_type) const;
     void insert_unlocked(Record record);
     void erase_unlocked(std::map<std::string, Record, IdLess>::iterator it);
 

@@ -81,7 +81,7 @@ TEST_F(HttpServerTest, PostThenGetWithQueryString) {
 
 TEST_F(HttpServerTest, MethodIsCaseNormalisedAndErrorsAreJson) {
     start();
-    auto r = http_request(port(), "PUT", "/records");
+    auto r = http_request(port(), "PATCH", "/records");
     ASSERT_TRUE(r);
     EXPECT_EQ(r->status, 405);
     EXPECT_TRUE(json::parse(r->body).contains("error"));

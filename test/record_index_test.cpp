@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <optional>
 #include <string>
 #include <thread>
@@ -268,6 +269,102 @@ TEST(RecordIndex, CnameConflictsWithinBatch) {
     // Wildcard names are their own names.
     std::vector<Record> wildcard{make("", "*.x.test", cname("a.test")), make("", "x.test", a("192.0.2.1"))};
     EXPECT_TRUE(reader.check_cname_conflicts(wildcard));
+}
+
+TEST(RecordIndex, ReplaceSwapsOneRecordSet) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "api.test", a("192.0.2.1"), "alice")));
+    ASSERT_TRUE(index.insert(make("2", "api.test", a("192.0.2.2"))));
+    ASSERT_TRUE(index.insert(make("3", "api.test", txt("keep"))));
+    ASSERT_TRUE(index.insert(make("4", "x.api.test", a("192.0.2.9"))));
+
+    std::vector<Record> next{make("5", "api.test", a("192.0.2.5"), "bob")};
+    ASSERT_TRUE(index.replace(name("api.test"), RecordType::A, std::move(next)));
+
+    auto reader = index.read();
+    EXPECT_EQ(ids(reader.list()), (std::vector<std::string>{"3", "4", "5"}));
+    auto set = reader.records_at(name("api.test"), RecordType::A);
+    ASSERT_EQ(set.size(), 1u);
+    EXPECT_EQ(set[0]->data, a("192.0.2.5"));
+    EXPECT_TRUE(reader.has_descendants(name("api.test")));
+}
+
+TEST(RecordIndex, ReplaceWithNothingDropsTheSetAndItsAncestorCounts) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "x.api.test", a("192.0.2.1"))));
+    ASSERT_TRUE(index.replace(name("x.api.test"), RecordType::A, {}));
+    auto reader = index.read();
+    EXPECT_EQ(reader.size(), 0u);
+    EXPECT_EQ(reader.records_at(name("x.api.test")), nullptr);
+    EXPECT_FALSE(reader.has_descendants(name("api.test")));
+}
+
+TEST(RecordIndex, ReplaceOfAnEmptySetInserts) {
+    RecordIndex index;
+    std::vector<Record> next{make("1", "api.test", a("192.0.2.1"))};
+    ASSERT_TRUE(index.replace(name("api.test"), RecordType::A, std::move(next)));
+    EXPECT_EQ(index.read().records_at(name("api.test"), RecordType::A).size(), 1u);
+}
+
+TEST(RecordIndex, ReplaceRejectsBadRecordsAndChangesNothing) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "api.test", a("192.0.2.1"))));
+    ASSERT_TRUE(index.insert(make("2", "web.test", a("192.0.2.2"))));
+
+    auto rejected = [&](std::vector<Record> next) {
+        return !index.replace(name("api.test"), RecordType::A, std::move(next));
+    };
+    EXPECT_TRUE(rejected({make("3", "web.test", a("192.0.2.3"))}));                  // other name
+    EXPECT_TRUE(rejected({make("3", "api.test", txt("t"))}));                         // other type
+    EXPECT_TRUE(rejected({make("", "api.test", a("192.0.2.3"))}));                    // empty id
+    EXPECT_TRUE(rejected({make("3", "api.test", a("192.0.2.3")),
+                          make("3", "api.test", a("192.0.2.4"))}));                   // repeated id
+    EXPECT_TRUE(rejected({make("2", "api.test", a("192.0.2.3"))}));                   // id outside the set
+    auto reader = index.read();
+    EXPECT_EQ(ids(reader.list()), (std::vector<std::string>{"1", "2"}));
+}
+
+TEST(RecordIndex, CnameConflictsForAReplacementIgnoreTheReplacedSet) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "alias.test", cname("a.test"))));
+    ASSERT_TRUE(index.insert(make("2", "host.test", a("192.0.2.1"))));
+    ASSERT_TRUE(index.insert(make("3", "host.test", txt("t"))));
+
+    auto reader = index.read();
+    // The old CNAME is being replaced, so a CNAME to another target is fine.
+    std::vector<Record> other_target{make("", "alias.test", cname("b.test"))};
+    EXPECT_TRUE(reader.check_cname_conflicts(name("alias.test"), RecordType::CNAME, other_target));
+    // But two different targets in the new set conflict.
+    std::vector<Record> two_targets{make("", "alias.test", cname("b.test")),
+                                    make("", "alias.test", cname("c.test"))};
+    EXPECT_FALSE(reader.check_cname_conflicts(name("alias.test"), RecordType::CNAME, two_targets));
+    // Replacing the A set with a CNAME still conflicts with the TXT there.
+    std::vector<Record> over_txt{make("", "host.test", cname("a.test"))};
+    EXPECT_FALSE(reader.check_cname_conflicts(name("host.test"), RecordType::CNAME, over_txt));
+    // A records cannot go where the CNAME stays.
+    std::vector<Record> under_cname{make("", "alias.test", a("192.0.2.1"))};
+    EXPECT_FALSE(reader.check_cname_conflicts(name("alias.test"), RecordType::A, under_cname));
+}
+
+TEST(RecordIndex, ReadersNeverSeeAReplacedSetMissing) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "api.test", a("192.0.2.1"))));
+    std::atomic<bool> done{false};
+    std::atomic<int> empty_reads{0};
+    std::thread reader_thread([&] {
+        while (!done) {
+            if (index.read().records_at(name("api.test"), RecordType::A).empty()) {
+                ++empty_reads;
+            }
+        }
+    });
+    for (int i = 2; i < 2000; ++i) {
+        std::vector<Record> next{make(std::to_string(i), "api.test", a("192.0.2.1"))};
+        ASSERT_TRUE(index.replace(name("api.test"), RecordType::A, std::move(next)));
+    }
+    done = true;
+    reader_thread.join();
+    EXPECT_EQ(empty_reads, 0);
 }
 
 TEST(RecordIndex, ReadersRunAlongsideWriters) {

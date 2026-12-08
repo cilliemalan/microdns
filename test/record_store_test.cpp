@@ -188,6 +188,105 @@ TEST(RecordStore, EmptyBatchAddsNothing) {
     EXPECT_TRUE(ok(store.add(std::vector<Record>{})).empty());
 }
 
+TEST(RecordStore, ReplaceSwapsTheSetWithNewIds) {
+    auto store = memory();
+    auto old = ok(store.add(std::vector{make("api.test", a("192.0.2.1"), "alice"),
+                                        make("api.test", a("192.0.2.2"), "bob"),
+                                        make("api.test", txt("keep"))}));
+
+    auto next = ok(store.replace(dn("api.test"), RecordType::A,
+                                 std::vector{make("api.test", a("192.0.2.2"), "bob"),
+                                             make("api.test", a("192.0.2.3"), {}, 60)}));
+    ASSERT_EQ(next.size(), 2u);
+    EXPECT_EQ(next[0].data, a("192.0.2.2"));
+    EXPECT_EQ(next[1].data, a("192.0.2.3"));
+    EXPECT_EQ(next[1].ttl, 60u);
+    for (const Record& r : next) {
+        for (const Record& o : old) {
+            EXPECT_NE(r.id, o.id);
+        }
+    }
+
+    auto listed = store.list();
+    EXPECT_EQ(ids(listed), (std::vector<std::string>{old[2].id, next[0].id, next[1].id}));
+    EXPECT_EQ(store.index().read().records_at(dn("api.test"), RecordType::A).size(), 2u);
+}
+
+TEST(RecordStore, ReplaceCollapsesDuplicatesToTheFirst) {
+    auto store = memory();
+    auto next = ok(store.replace(dn("api.test"), RecordType::A,
+                                 std::vector{make("api.test", a("192.0.2.1"), {}, 10),
+                                             make("api.test", a("192.0.2.1"), {}, 20),
+                                             make("api.test", a("192.0.2.1"), "x")}));
+    ASSERT_EQ(next.size(), 2u);
+    EXPECT_EQ(next[0].ttl, 10u);
+    EXPECT_EQ(next[1].owner, ok(Owner::parse("x")));
+    EXPECT_EQ(store.list().size(), 2u);
+}
+
+TEST(RecordStore, ReplaceWithNothingDeletesTheSet) {
+    auto store = memory();
+    ok(store.add(std::vector{make("api.test", a("192.0.2.1")), make("api.test", txt("keep"))}));
+    EXPECT_TRUE(ok(store.replace(dn("api.test"), RecordType::A, {})).empty());
+    auto listed = store.list();
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_EQ(listed[0].data, txt("keep"));
+}
+
+TEST(RecordStore, ReplaceRejectsRecordsOutsideTheSet) {
+    auto store = memory();
+    auto wrong_name = store.replace(dn("api.test"), RecordType::A, std::vector{make("web.test", a("192.0.2.1"))});
+    ASSERT_FALSE(wrong_name);
+    EXPECT_EQ(wrong_name.error().kind, StoreError::Kind::invalid);
+    auto wrong_type = store.replace(dn("api.test"), RecordType::A, std::vector{make("api.test", txt("t"))});
+    ASSERT_FALSE(wrong_type);
+    EXPECT_EQ(wrong_type.error().kind, StoreError::Kind::invalid);
+    EXPECT_TRUE(store.list().empty());
+}
+
+TEST(RecordStore, ReplaceChecksCnameRulesAgainstTheResult) {
+    auto store = memory();
+    auto alias = ok(store.add(std::vector{make("alias.test", cname("a.test"), "x"),
+                                          make("host.test", txt("t"))}));
+
+    // Swapping a CNAME's target is allowed: the old CNAME goes away.
+    auto swapped = ok(store.replace(dn("alias.test"), RecordType::CNAME,
+                                    std::vector{make("alias.test", cname("b.test"))}));
+    ASSERT_EQ(swapped.size(), 1u);
+
+    auto conflict = store.replace(dn("host.test"), RecordType::CNAME,
+                                  std::vector{make("host.test", cname("a.test"))});
+    ASSERT_FALSE(conflict);
+    EXPECT_EQ(conflict.error().kind, StoreError::Kind::conflict);
+    EXPECT_EQ(store.index().read().records_at(dn("host.test"), RecordType::CNAME).size(), 0u);
+    EXPECT_EQ(store.list().size(), 2u);
+}
+
+TEST(RecordStore, FailedReplaceCommitLeavesIndexUntouched) {
+    TempDb db;
+    auto store = ok(RecordStore::open(db.path()));
+    auto old = ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+    db.exec("CREATE TRIGGER fail BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT, 'injected'); END");
+
+    auto result = store.replace(dn("a.test"), RecordType::A, std::vector{make("a.test", a("192.0.2.2"))});
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::storage);
+    EXPECT_TRUE(store.get(old[0].id));
+    EXPECT_EQ(store.index().read().records_at(dn("a.test"), RecordType::A).size(), 1u);
+}
+
+TEST(RecordStore, ReplacementSurvivesReopen) {
+    TempDb db;
+    std::vector<Record> next;
+    {
+        auto store = ok(RecordStore::open(db.path()));
+        ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+        next = ok(store.replace(dn("a.test"), RecordType::A, std::vector{make("a.test", a("192.0.2.2"))}));
+    }
+    auto store = ok(RecordStore::open(db.path()));
+    EXPECT_EQ(ids(store.list()), ids(next));
+}
+
 TEST(RecordStore, GetAndList) {
     auto store = memory();
     auto added = ok(store.add(std::vector{make("a.test", a("192.0.2.1"), "x"), make("b.test", txt("t"))}));

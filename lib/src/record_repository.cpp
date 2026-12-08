@@ -268,11 +268,54 @@ std::expected<std::vector<std::string>, std::string> RecordRepository::insert(
     if (auto r = tx.begin(); !r) {
         return std::unexpected(r.error());
     }
+    auto ids = insert_rows(records);
+    if (!ids) {
+        return ids;
+    }
+    if (auto r = tx.commit(); !r) {
+        return std::unexpected(r.error());
+    }
+    return ids;
+}
+
+std::expected<RecordRepository::Replaced, std::string> RecordRepository::replace(
+    const DomainName& name, RecordType type, std::span<const Record> records) {
+    Transaction tx(db_);
+    if (auto r = tx.begin(); !r) {
+        return std::unexpected(r.error());
+    }
+    Statement remove(db_, "DELETE FROM records WHERE name = ? AND type = ?");
+    if (!remove.ok()) {
+        return std::unexpected(db_error(db_, "cannot replace records"));
+    }
+    remove.bind(1, name.str());
+    remove.bind(2, to_string(type));
+    if (remove.step() != SQLITE_DONE) {
+        return std::unexpected(db_error(db_, "cannot replace records"));
+    }
+    Replaced result;
+    result.removed = static_cast<std::size_t>(sqlite3_changes64(db_));
+    auto ids = insert_rows(records);
+    if (!ids) {
+        return std::unexpected(std::move(ids.error()));
+    }
+    result.ids = std::move(*ids);
+    if (auto r = tx.commit(); !r) {
+        return std::unexpected(r.error());
+    }
+    return result;
+}
+
+std::expected<std::vector<std::string>, std::string> RecordRepository::insert_rows(
+    std::span<const Record> records) {
+    std::vector<std::string> ids;
+    if (records.empty()) {
+        return ids;
+    }
     Statement stmt(db_, "INSERT INTO records (owner, name, type, ttl, data) VALUES (?, ?, ?, ?, ?)");
     if (!stmt.ok()) {
         return std::unexpected(db_error(db_, "cannot insert records"));
     }
-    std::vector<std::string> ids;
     ids.reserve(records.size());
     for (const Record& record : records) {
         stmt.reset();
@@ -289,9 +332,6 @@ std::expected<std::vector<std::string>, std::string> RecordRepository::insert(
             return std::unexpected(db_error(db_, "cannot insert records"));
         }
         ids.push_back(std::to_string(sqlite3_last_insert_rowid(db_)));
-    }
-    if (auto r = tx.commit(); !r) {
-        return std::unexpected(r.error());
     }
     return ids;
 }
