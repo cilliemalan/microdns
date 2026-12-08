@@ -1,13 +1,27 @@
+FROM node:24-alpine AS client
+
+# Corepack installs the pnpm version pinned in package.json's packageManager.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+
+WORKDIR /client
+COPY client/package.json client/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY client/ ./
+RUN pnpm build
+
 FROM alpine:3.24 AS build
 
 RUN apk add --no-cache g++ cmake ninja git
 
 WORKDIR /src
 COPY . .
+COPY --from=client /client/dist /client-dist
 
 RUN cmake -S . -B build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DMICRODNS_STATIC=ON \
+        -DMICRODNS_CLIENT_DIST=/client-dist \
         -DCMAKE_EXE_LINKER_FLAGS=-s \
     && cmake --build build \
     && ./build/microdns_tests \
