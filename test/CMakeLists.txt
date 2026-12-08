@@ -46,6 +46,7 @@ add_executable(microdns_integration_tests
     integration/dns_client.cpp
     integration/dns_server_test.cpp
     integration/end_to_end_test.cpp
+    integration/forwarding_test.cpp
     integration/http_client.cpp
     integration/http_server_test.cpp
     integration/server_test.cpp

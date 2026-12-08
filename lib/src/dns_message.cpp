@@ -44,6 +44,7 @@ std::vector<std::uint8_t> encode(const Response& response, bool truncated) {
     header.aa = response.aa;
     header.tc = truncated;
     header.rd = response.rd;
+    header.ra = response.ra;
     header.rcode = static_cast<std::uint8_t>(static_cast<std::uint16_t>(response.rcode) & 0x0f);
     header.qdcount = response.question ? 1 : 0;
     header.ancount = static_cast<std::uint16_t>(answers);

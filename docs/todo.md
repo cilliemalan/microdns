@@ -60,13 +60,13 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] `MICRODNS_UPSTREAM` parsing (IPv4, IPv6, optional ports); startup log lists upstreams.
 - [x] Answer logic returns a decision: local answer, forward, or local CNAME chain then forward the target. No I/O.
 - [x] Forwarder state machine, driven by events and a clock so it runs in unit tests against a fake upstream: random ID, per-query UDP socket, reply validation, 2-second timeout, next upstream, SERVFAIL when all fail.
-- [ ] TCP retry on a truncated upstream reply. (The state machine already switches to TCP on a truncated UDP reply; what remains is the upstream TCP connection and framing in the DNS loop.)
-- [ ] Wire the forwarder into the DNS epoll loop for UDP and TCP clients; relay replies with the client's ID; truncate for the client's UDP limit.
-- [ ] 1024 in-flight limit.
-- [ ] CNAME completion: append upstream answers to the local chain, upstream RCODE, AA=0, SERVFAIL on failure.
-- [ ] RA=1 on every response when an upstream is configured.
-- [ ] Query log `source` is `forwarded` where it applies.
-- [ ] Integration tests with a second in-process microdns as the upstream: forward, zone NXDOMAIN not forwarded, local records win, upstream down, CNAME to an upstream name.
+- [x] TCP retry on a truncated upstream reply. (The state machine already switches to TCP on a truncated UDP reply; what remains is the upstream TCP connection and framing in the DNS loop.)
+- [x] Wire the forwarder into the DNS epoll loop for UDP and TCP clients; relay replies with the client's ID; truncate for the client's UDP limit.
+- [x] 1024 in-flight limit.
+- [ ] CNAME completion: append upstream answers to the local chain, upstream RCODE, AA=0, SERVFAIL on failure. (Until then `handle_or_forward` answers a chain ending at a forwardable name locally, as NXDOMAIN with the chain.)
+- [x] RA=1 on every response when an upstream is configured.
+- [x] Query log `source` is `forwarded` where it applies.
+- [ ] Integration tests with a second in-process microdns as the upstream: forward, zone NXDOMAIN not forwarded, local records win, upstream down, CNAME to an upstream name. (All but the CNAME case are in `test/integration/forwarding_test.cpp`, against `DnsServer`; add the CNAME case, and one through `Server` with `MICRODNS_UPSTREAM`.)
 
 ## Phase 8: Shipping
 

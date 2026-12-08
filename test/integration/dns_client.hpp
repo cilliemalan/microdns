@@ -78,6 +78,10 @@ public:
     bool send(const Bytes& packet);
     // Reads one length-prefixed message; nullopt on timeout, EOF or error.
     std::optional<Bytes> receive();
+    // Aborts the connection with a reset (RST) instead of a FIN.
+    void reset();
+    // Closes the sending half; the server sees EOF but may still answer.
+    bool shutdown_write();
     // True if the server has closed the connection (EOF within the timeout).
     bool closed_by_peer();
 

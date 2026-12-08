@@ -10,7 +10,9 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
+#include "microdns/config.hpp"
 #include "microdns/dns_socket.hpp"
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_index.hpp"
@@ -28,6 +30,13 @@ void write_log_line(std::string_view line);
 // size limit; TCP connections carry length-prefixed queries, may send several,
 // are closed when idle, and are capped in number (connections beyond the cap
 // are accepted and closed at once). All socket I/O is non-blocking.
+//
+// With upstreams configured, queries the answer logic forwards (v2 spec §5,
+// §6) are handed to a Forwarder on the same thread: each attempt gets its own
+// UDP socket, or a TCP connection when an upstream's UDP reply was truncated.
+// A TCP client may have several forwarded queries outstanding; their answers
+// are written as they arrive, and the connection stays open (it is not idle)
+// until they are.
 class DnsServer {
 public:
     // Receives each query log line (spec §4.5), without the newline.
@@ -47,6 +56,11 @@ public:
         const ZoneSet* zones = nullptr;
         std::chrono::milliseconds tcp_idle_timeout{10'000};
         std::size_t max_tcp_connections = 256;
+        // Upstream resolvers, tried in order (v2 spec §6); empty disables
+        // forwarding.
+        std::vector<Upstream> upstreams{};
+        // Forwarded queries in flight at once; beyond it clients get SERVFAIL.
+        std::size_t max_forwarded_queries = 1024;
     };
 
     // Binds the sockets and starts serving `index` on a new thread. `index`

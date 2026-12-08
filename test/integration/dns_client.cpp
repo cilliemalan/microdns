@@ -251,6 +251,15 @@ std::optional<Bytes> TcpDnsClient::receive() {
     return message;
 }
 
+void TcpDnsClient::reset() {
+    linger option{.l_onoff = 1, .l_linger = 0};
+    ::setsockopt(fd_, SOL_SOCKET, SO_LINGER, &option, sizeof option);
+    ::close(fd_);
+    fd_ = -1;
+}
+
+bool TcpDnsClient::shutdown_write() { return ::shutdown(fd_, SHUT_WR) == 0; }
+
 bool TcpDnsClient::closed_by_peer() {
     std::uint8_t byte;
     const ssize_t n = ::recv(fd_, &byte, 1, 0);

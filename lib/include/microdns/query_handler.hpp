@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <variant>
 #include <vector>
 
 #include "microdns/dns_message.hpp"
@@ -46,6 +47,38 @@ struct HandledPacket {
 std::optional<HandledPacket> handle_query(const RecordIndex& index, const ZoneSet& zones,
                                           std::span<const std::uint8_t> packet,
                                           Transport transport);
+
+// A query the answer logic sends to an upstream (v2 spec §5, §6): the
+// client's packet is forwarded as received.
+struct ForwardQuery {
+    Query query;       // the client's query, parsed
+    std::size_t limit; // the client's response size limit
+};
+
+// The packet is dropped (no response).
+struct Dropped {};
+
+using Handling = std::variant<Dropped, HandledPacket, ForwardQuery>;
+
+// Like handle_query, but with forwarding in mind (v2 spec §5). With
+// `forwarding` false the result is exactly handle_query's. With it true,
+// every response carries RA=1, and a query that decide_question forwards is
+// returned as a ForwardQuery instead of being answered. A local CNAME chain
+// whose target would be forwarded is answered locally for now, as NXDOMAIN
+// with the chain.
+Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
+                           std::span<const std::uint8_t> packet, Transport transport,
+                           bool forwarding);
+
+// The client's response to a forwarded query (v2 spec §6), logged as
+// `forwarded`. With an upstream `reply` (already carrying the client's ID) it
+// is relayed as received, except that RA is set; when it exceeds `limit` the
+// client gets the reply's header with TC set and only the question, so it
+// retries over TCP. Without a
+// reply (every upstream failed, or too many queries in flight) the response is
+// SERVFAIL with RA=1, AA=0 and the question echoed.
+HandledPacket forwarded_response(const Query& query, std::size_t limit,
+                                 std::optional<std::span<const std::uint8_t>> reply);
 
 // Parses a packet, answers it and encodes the response within the size limit
 // for the transport (spec §4.4): the client's UDP limit, or 65535 over TCP.

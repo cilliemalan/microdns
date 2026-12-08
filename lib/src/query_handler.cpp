@@ -4,6 +4,7 @@
 #include <variant>
 
 #include "microdns/answer.hpp"
+#include "microdns/dns_question.hpp"
 
 namespace microdns {
 
@@ -19,7 +20,11 @@ Response response_to(const Header& header, std::optional<Question> question, Rco
     return response;
 }
 
-Response respond_to_query(const RecordIndex::Reader& index, const ZoneSet& zones, const Query& query) {
+// The query goes to an upstream instead of being answered here.
+struct Forward {};
+
+std::variant<Response, Forward> respond_to_query(const RecordIndex::Reader& index, const ZoneSet& zones,
+                                                 const Query& query, bool forwarding) {
     Response response = response_to(query.header, query.question, Rcode::noerror);
     response.edns = query.edns.has_value();
     if (query.header.opcode != Opcode::query || query.question.qclass != class_in) {
@@ -30,60 +35,109 @@ Response respond_to_query(const RecordIndex::Reader& index, const ZoneSet& zones
         response.rcode = Rcode::badvers;
         return response;
     }
-    Answer answer = answer_question(index, zones, query.question.name, query.question.type);
-    response.rcode = answer.rcode;
-    response.answers = std::move(answer.records);
-    response.authority = std::move(answer.authority);
+    Decision decision = decide_question(index, zones, query.question.name, query.question.type, forwarding);
+    switch (decision.kind) {
+    case Decision::Kind::forward:
+        return Forward{};
+    case Decision::Kind::forward_target:
+        // Until CNAME completion lands: the chain ends at a name with no
+        // records outside every zone, which is NXDOMAIN as in v1.
+        decision.answer.rcode = Rcode::nxdomain;
+        break;
+    case Decision::Kind::local:
+        break;
+    }
+    response.rcode = decision.answer.rcode;
+    response.answers = std::move(decision.answer.records);
+    response.authority = std::move(decision.answer.authority);
     return response;
+}
+
+// respond(), plus the forwarding decision.
+std::variant<Dropped, Response, Forward> respond_or_forward(const RecordIndex::Reader& index,
+                                                            const ZoneSet& zones, const ParsedQuery& query,
+                                                            bool forwarding) {
+    auto result = std::visit(
+        [&](const auto& parsed) -> std::variant<Dropped, Response, Forward> {
+            using T = std::decay_t<decltype(parsed)>;
+            if constexpr (std::is_same_v<T, DropPacket>) {
+                return Dropped{};
+            } else if constexpr (std::is_same_v<T, FormatError>) {
+                return response_to(parsed.header, parsed.question, Rcode::formerr);
+            } else {
+                auto answered = respond_to_query(index, zones, parsed, forwarding);
+                if (std::holds_alternative<Forward>(answered)) {
+                    return Forward{};
+                }
+                return std::get<Response>(std::move(answered));
+            }
+        },
+        query);
+    if (auto* response = std::get_if<Response>(&result)) {
+        // AA only on local answers that are NOERROR or NXDOMAIN (spec §2).
+        response->aa = response->rcode == Rcode::noerror || response->rcode == Rcode::nxdomain;
+        response->ra = forwarding;
+    }
+    return result;
+}
+
+std::size_t limit_for(const ParsedQuery& parsed, Transport transport) {
+    if (transport == Transport::tcp) {
+        return max_message_size;
+    }
+    const auto* query = std::get_if<Query>(&parsed);
+    return udp_size_limit(query ? query->edns : std::nullopt);
+}
+
+std::size_t answer_count(const std::vector<std::uint8_t>& message) {
+    return (std::size_t{message[6]} << 8) | message[7];
 }
 
 } // namespace
 
 std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet& zones,
                                 const ParsedQuery& query) {
-    auto response = std::visit(
-        [&](const auto& parsed) -> std::optional<Response> {
-            using T = std::decay_t<decltype(parsed)>;
-            if constexpr (std::is_same_v<T, DropPacket>) {
-                return std::nullopt;
-            } else if constexpr (std::is_same_v<T, FormatError>) {
-                return response_to(parsed.header, parsed.question, Rcode::formerr);
-            } else {
-                return respond_to_query(index, zones, parsed);
-            }
-        },
-        query);
-    if (response) {
-        // AA only on local answers that are NOERROR or NXDOMAIN (spec §2).
-        response->aa = response->rcode == Rcode::noerror || response->rcode == Rcode::nxdomain;
+    auto result = respond_or_forward(index, zones, query, false);
+    if (auto* response = std::get_if<Response>(&result)) {
+        return std::move(*response);
     }
-    return response;
+    return std::nullopt;
+}
+
+Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
+                           std::span<const std::uint8_t> packet, Transport transport,
+                           bool forwarding) {
+    const ParsedQuery parsed = parse_query(packet);
+    std::variant<Dropped, Response, Forward> result;
+    {
+        const auto reader = index.read();
+        result = respond_or_forward(reader, zones, parsed, forwarding);
+    }
+    const std::size_t limit = limit_for(parsed, transport);
+    if (std::holds_alternative<Dropped>(result)) {
+        return Dropped{};
+    }
+    if (std::holds_alternative<Forward>(result)) {
+        return ForwardQuery{std::get<Query>(parsed), limit};
+    }
+    Response& response = std::get<Response>(result);
+    HandledPacket handled;
+    handled.message = encode_response(response, limit);
+    handled.question = std::move(response.question);
+    handled.rcode = response.rcode;
+    // ANCOUNT of what was encoded: zero when the response was truncated.
+    handled.answers = answer_count(handled.message);
+    return handled;
 }
 
 std::optional<HandledPacket> handle_query(const RecordIndex& index, const ZoneSet& zones,
                                           std::span<const std::uint8_t> packet,
                                           Transport transport) {
-    const ParsedQuery parsed = parse_query(packet);
-    std::optional<Response> response;
-    {
-        const auto reader = index.read();
-        response = respond(reader, zones, parsed);
+    auto handling = handle_or_forward(index, zones, packet, transport, false);
+    if (auto* handled = std::get_if<HandledPacket>(&handling)) {
+        return std::move(*handled);
     }
-    if (!response) {
-        return std::nullopt;
-    }
-    std::size_t limit = max_message_size;
-    if (transport == Transport::udp) {
-        const auto* query = std::get_if<Query>(&parsed);
-        limit = udp_size_limit(query ? query->edns : std::nullopt);
-    }
-    HandledPacket handled;
-    handled.message = encode_response(*response, limit);
-    handled.question = std::move(response->question);
-    handled.rcode = response->rcode;
-    // ANCOUNT of what was encoded: zero when the response was truncated.
-    handled.answers = (std::size_t{handled.message[6]} << 8) | handled.message[7];
-    return handled;
+    return std::nullopt;
 }
 
 std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index, const ZoneSet& zones,
@@ -94,6 +148,44 @@ std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
         return std::nullopt;
     }
     return std::move(handled->message);
+}
+
+HandledPacket forwarded_response(const Query& query, std::size_t limit,
+                                 std::optional<std::span<const std::uint8_t>> reply) {
+    HandledPacket handled;
+    handled.question = query.question;
+    handled.source = QuerySource::forwarded;
+    ByteReader reader(reply ? *reply : std::span<const std::uint8_t>{});
+    const auto header = reply ? decode_header(reader) : std::nullopt;
+    if (!header) {
+        Response response = response_to(query.header, query.question, Rcode::servfail);
+        response.aa = false;
+        response.ra = true;
+        response.edns = query.edns.has_value();
+        handled.message = encode_response(response, limit);
+        handled.rcode = Rcode::servfail;
+        return handled;
+    }
+    handled.rcode = static_cast<Rcode>(header->rcode);
+    if (reply->size() <= limit) {
+        handled.message.assign(reply->begin(), reply->end());
+        handled.message[3] |= 0x80; // RA: recursion is available through microdns
+        handled.answers = header->ancount;
+        return handled;
+    }
+    Header truncated = *header;
+    truncated.ra = true;
+    truncated.tc = true;
+    truncated.qdcount = 1;
+    truncated.ancount = 0;
+    truncated.nscount = 0;
+    truncated.arcount = 0;
+    ByteWriter writer;
+    NameCompressor compressor;
+    encode_header(writer, truncated);
+    encode_question(writer, compressor, query.question);
+    handled.message = writer.take();
+    return handled;
 }
 
 } // namespace microdns

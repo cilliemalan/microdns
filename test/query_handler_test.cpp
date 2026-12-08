@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <variant>
 #include <string>
 #include <vector>
 
@@ -248,4 +250,148 @@ TEST_F(QueryHandlerTest, NegativeAnswerInsideAZoneCarriesTheSoaInAuthority) {
     const auto message = handle_packet(index_, zones_, make_query(WireName{{"nope", "test"}}, A), Transport::udp);
     ASSERT_TRUE(message);
     EXPECT_EQ(header_of(*message).nscount, 1);
+}
+
+TEST_F(QueryHandlerTest, WithoutForwardingHandleOrForwardEqualsHandleQuery) {
+    const auto packet = make_query(WireName{{"nope", "example"}}, A);
+    const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, false);
+    const auto* handled = std::get_if<HandledPacket>(&handling);
+    ASSERT_TRUE(handled);
+    EXPECT_EQ(handled->message, *handle_packet(index_, zones_, packet, Transport::udp));
+    EXPECT_FALSE(header_of(handled->message).ra);
+    EXPECT_EQ(handled->rcode, Rcode::nxdomain);
+}
+
+TEST_F(QueryHandlerTest, ForwardsUnknownNamesOutsideEveryZone) {
+    const auto packet = make_query(WireName{{"nope", "example"}}, A, {.edns_payload = 1232});
+    const auto udp = handle_or_forward(index_, zones_, packet, Transport::udp, true);
+    const auto* forward = std::get_if<ForwardQuery>(&udp);
+    ASSERT_TRUE(forward);
+    EXPECT_EQ(forward->query.question.name, (WireName{{"nope", "example"}}));
+    EXPECT_EQ(forward->query.header.id, 0xbeef);
+    EXPECT_EQ(forward->limit, 1232u);
+
+    const auto tcp = handle_or_forward(index_, zones_, packet, Transport::tcp, true);
+    ASSERT_TRUE(std::holds_alternative<ForwardQuery>(tcp));
+    EXPECT_EQ(std::get<ForwardQuery>(tcp).limit, max_message_size);
+}
+
+TEST_F(QueryHandlerTest, LocalAnswersCarryRaWhenForwarding) {
+    zones_.add(ok(DomainName::parse("zone.test")), ZoneSource::api);
+    const auto local = handle_or_forward(index_, zones_, make_query(api_test, A), Transport::udp, true);
+    ASSERT_TRUE(std::holds_alternative<HandledPacket>(local));
+    const Header header = header_of(std::get<HandledPacket>(local).message);
+    EXPECT_TRUE(header.ra);
+    EXPECT_TRUE(header.aa);
+    EXPECT_EQ(header.ancount, 1);
+
+    // Inside a zone an unknown name stays local: NXDOMAIN, not forwarded.
+    const auto in_zone = handle_or_forward(index_, zones_, make_query(WireName{{"nope", "zone", "test"}}, A),
+                                           Transport::udp, true);
+    ASSERT_TRUE(std::holds_alternative<HandledPacket>(in_zone));
+    EXPECT_EQ(std::get<HandledPacket>(in_zone).rcode, Rcode::nxdomain);
+    EXPECT_TRUE(header_of(std::get<HandledPacket>(in_zone).message).ra);
+}
+
+TEST_F(QueryHandlerTest, RejectedQueriesAreNeverForwarded) {
+    const WireName name{{"nope", "example"}};
+    Bytes malformed = make_query(name, A);
+    malformed[11] = 1; // ARCOUNT 1 with no record
+    const std::vector<std::pair<Bytes, Rcode>> cases{
+        {malformed, Rcode::formerr},
+        {make_query(name, A, {.opcode = Opcode::notify}), Rcode::refused},
+        {make_query(name, A, {.qclass = 3}), Rcode::refused},
+        {make_query(name, A, {.edns_payload = 1232, .edns_version = 1}), Rcode::badvers},
+    };
+    for (const auto& [packet, rcode] : cases) {
+        const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, true);
+        ASSERT_TRUE(std::holds_alternative<HandledPacket>(handling));
+        EXPECT_EQ(std::get<HandledPacket>(handling).rcode, rcode);
+        EXPECT_TRUE(header_of(std::get<HandledPacket>(handling).message).ra);
+    }
+    Bytes response = make_query(name, A);
+    response[2] |= 0x80; // QR
+    EXPECT_TRUE(std::holds_alternative<Dropped>(handle_or_forward(index_, zones_, response, Transport::udp, true)));
+}
+
+namespace {
+
+Query parsed(const Bytes& packet) { return std::get<Query>(parse_query(packet)); }
+
+// An upstream reply to `query` with `count` A records for its name.
+Bytes upstream_reply(const Query& query, std::size_t count, Rcode rcode = Rcode::noerror) {
+    Response response;
+    response.id = query.header.id;
+    response.rd = query.header.rd;
+    response.aa = false;
+    response.ra = true;
+    response.rcode = rcode;
+    response.question = query.question;
+    for (std::size_t i = 0; i < count; ++i) {
+        response.answers.push_back(ResourceRecord{
+            query.question.name, 300,
+            ResponseData{RecordData{ok(Ipv4Address::parse("203.0.113." + std::to_string(i)))}}});
+    }
+    return encode_response(response);
+}
+
+} // namespace
+
+TEST(ForwardedResponseTest, RelaysTheReplyAsReceived) {
+    const Query query = parsed(make_query(WireName{{"www", "example"}}, A));
+    const Bytes reply = upstream_reply(query, 2, Rcode::nxdomain);
+    const HandledPacket handled = forwarded_response(query, 512, reply);
+    EXPECT_EQ(handled.message, reply);
+    EXPECT_EQ(handled.source, QuerySource::forwarded);
+    EXPECT_EQ(handled.rcode, Rcode::nxdomain);
+    EXPECT_EQ(handled.answers, 2u);
+    EXPECT_EQ(handled.question, query.question);
+}
+
+TEST(ForwardedResponseTest, SetsRaOnARelayedReply) {
+    const Query query = parsed(make_query(WireName{{"www", "example"}}, A));
+    Bytes reply = upstream_reply(query, 1);
+    reply[3] &= 0x7f; // an upstream that clears RA
+    const HandledPacket handled = forwarded_response(query, 512, reply);
+    Bytes expected = reply;
+    expected[3] |= 0x80;
+    EXPECT_EQ(handled.message, expected);
+}
+
+TEST(ForwardedResponseTest, TruncatesAReplyOverTheClientsLimit) {
+    const Query query = parsed(make_query(WireName{{"www", "example"}}, A));
+    const Bytes reply = upstream_reply(query, 40);
+    ASSERT_GT(reply.size(), 512u);
+    const HandledPacket handled = forwarded_response(query, 512, reply);
+    ASSERT_LE(handled.message.size(), 512u);
+    ByteReader reader(handled.message);
+    const Header header = *decode_header(reader);
+    EXPECT_TRUE(header.tc);
+    EXPECT_TRUE(header.qr);
+    EXPECT_TRUE(header.ra);
+    EXPECT_EQ(header.id, 0xbeef);
+    EXPECT_EQ(header.qdcount, 1);
+    EXPECT_EQ(header.ancount, 0);
+    EXPECT_EQ(header.nscount, 0);
+    EXPECT_EQ(header.arcount, 0);
+    EXPECT_EQ(*decode_question(reader), query.question);
+    EXPECT_TRUE(reader.at_end());
+    EXPECT_EQ(handled.answers, 0u);
+    EXPECT_EQ(handled.source, QuerySource::forwarded);
+}
+
+TEST(ForwardedResponseTest, ServfailWithoutAReply) {
+    const Query query = parsed(make_query(WireName{{"www", "example"}}, A, {.rd = true, .edns_payload = 1232}));
+    const HandledPacket handled = forwarded_response(query, 1232, std::nullopt);
+    ByteReader reader(handled.message);
+    const Header header = *decode_header(reader);
+    EXPECT_EQ(header.rcode, static_cast<std::uint8_t>(Rcode::servfail));
+    EXPECT_TRUE(header.ra);
+    EXPECT_FALSE(header.aa);
+    EXPECT_TRUE(header.rd);
+    EXPECT_EQ(header.id, 0xbeef);
+    EXPECT_EQ(header.qdcount, 1);
+    EXPECT_EQ(header.arcount, 1); // the client's OPT is answered
+    EXPECT_EQ(handled.rcode, Rcode::servfail);
+    EXPECT_EQ(handled.source, QuerySource::forwarded);
 }

@@ -58,12 +58,13 @@ struct ResourceRecord {
     friend bool operator==(const ResourceRecord&, const ResourceRecord&) = default;
 };
 
-// A response before encoding. QR is always set and RA always clear.
+// A response before encoding. QR is always set.
 struct Response {
     std::uint16_t id = 0;
     Opcode opcode = Opcode::query;
     bool aa = true;
     bool rd = false;
+    bool ra = false; // set when an upstream is configured (v2 spec §5)
     Rcode rcode = Rcode::noerror;
     std::optional<Question> question;
     std::vector<ResourceRecord> answers;

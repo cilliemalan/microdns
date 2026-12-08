@@ -11,11 +11,13 @@
 #include <utility>
 #include <vector>
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 
+#include "microdns/forwarder.hpp"
 #include "microdns/query_handler.hpp"
 #include "microdns/query_log.hpp"
 
@@ -48,6 +50,7 @@ struct Connection {
     Clock::time_point last_active;
     bool peer_closed = false;
     std::uint32_t registered = 0; // events currently in the epoll set
+    std::size_t forwarding = 0;   // forwarded queries awaiting an answer
 
     std::size_t pending() const { return out.size() - out_sent; }
 };
@@ -59,6 +62,75 @@ struct LocalAddress {
     in6_addr v6{};
     int ifindex = 0;
 };
+
+// The client of a forwarded query, and what its answer needs.
+struct ForwardClient {
+    Query query;
+    std::size_t limit = max_message_size;
+    Transport transport = Transport::udp;
+    std::string client; // formatted, for the log
+    // UDP: where the answer goes, and from which local address.
+    sockaddr_storage address{};
+    socklen_t length = 0;
+    std::optional<LocalAddress> local;
+    // TCP: the connection's key in the connection map.
+    int connection = -1;
+    // The socket of the current attempt; -1 with none open.
+    int upstream_fd = -1;
+};
+
+// One attempt's socket to an upstream.
+struct UpstreamSocket {
+    UniqueFd fd;
+    Forwarder::Id id = 0;
+    Transport transport = Transport::udp;
+    Upstream upstream;
+    // TCP only.
+    bool connected = false;
+    std::vector<std::uint8_t> out; // the length-prefixed query
+    std::size_t out_sent = 0;
+    std::vector<std::uint8_t> in;
+};
+
+// The socket address of an upstream; false when its address does not parse.
+bool to_sockaddr(const Upstream& upstream, sockaddr_storage& address, socklen_t& length) {
+    address = {};
+    auto* v4 = reinterpret_cast<sockaddr_in*>(&address);
+    if (inet_pton(AF_INET, upstream.address.c_str(), &v4->sin_addr) == 1) {
+        v4->sin_family = AF_INET;
+        v4->sin_port = htons(upstream.port);
+        length = sizeof(sockaddr_in);
+        return true;
+    }
+    auto* v6 = reinterpret_cast<sockaddr_in6*>(&address);
+    if (inet_pton(AF_INET6, upstream.address.c_str(), &v6->sin6_addr) == 1) {
+        v6->sin6_family = AF_INET6;
+        v6->sin6_port = htons(upstream.port);
+        length = sizeof(sockaddr_in6);
+        return true;
+    }
+    return false;
+}
+
+// The sender of a datagram as an Upstream, for comparing with the expected one.
+Upstream from_sockaddr(const sockaddr_storage& address) {
+    char text[INET6_ADDRSTRLEN] = {};
+    if (address.ss_family == AF_INET) {
+        const auto* v4 = reinterpret_cast<const sockaddr_in*>(&address);
+        ::inet_ntop(AF_INET, &v4->sin_addr, text, sizeof text);
+        return Upstream{text, ntohs(v4->sin_port)};
+    }
+    if (address.ss_family == AF_INET6) {
+        const auto* v6 = reinterpret_cast<const sockaddr_in6*>(&address);
+        ::inet_ntop(AF_INET6, &v6->sin6_addr, text, sizeof text);
+        return Upstream{text, ntohs(v6->sin6_port)};
+    }
+    return Upstream{"", 0};
+}
+
+Forwarder::Id action_id(const Forwarder::Action& action) {
+    return std::visit([](const auto& a) { return a.id; }, action);
+}
 
 // Room for one IP_PKTINFO or IPV6_PKTINFO control message.
 constexpr std::size_t control_size =
@@ -77,7 +149,8 @@ public:
          int tcp)
         : index_(index), zones_(options.zones != nullptr ? *options.zones : no_zones()),
           options_(options), epoll_(epoll), wake_(wake), udp_(udp), tcp_(tcp),
-          buffer_(max_message_size) {}
+          buffer_(max_message_size), forwarder_(options.upstreams),
+          forwarding_(!options.upstreams.empty()) {}
 
     void run() {
         std::array<epoll_event, 64> events;
@@ -99,11 +172,16 @@ public:
                     serve_udp();
                 } else if (fd == tcp_) {
                     accept_connections();
+                } else if (upstream_sockets_.contains(fd)) {
+                    serve_upstream(fd, events[i].events);
                 } else {
                     serve_connection(fd, events[i].events);
                 }
             }
             close_idle();
+            for (auto& action : forwarder_.expire(Clock::now())) {
+                perform(std::move(action));
+            }
         }
     }
 
@@ -148,14 +226,22 @@ private:
             const socklen_t length = message.msg_namelen;
             const auto local = arrival_address(message, client.ss_family);
             try {
-                auto handled = handle_query(
-                    index_, zones_, std::span(buffer_.data(), static_cast<std::size_t>(received)),
-                    Transport::udp);
-                if (!handled) {
-                    continue;
+                const std::span packet(buffer_.data(), static_cast<std::size_t>(received));
+                auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, forwarding_);
+                if (auto* handled = std::get_if<HandledPacket>(&handling)) {
+                    send_reply(handled->message, client, length, local);
+                    log(client, Transport::udp, *handled);
+                } else if (auto* forward = std::get_if<ForwardQuery>(&handling)) {
+                    ForwardClient target;
+                    target.query = std::move(forward->query);
+                    target.limit = forward->limit;
+                    target.transport = Transport::udp;
+                    target.client = format_endpoint(client);
+                    target.address = client;
+                    target.length = length;
+                    target.local = local;
+                    start_forward(packet, std::move(target));
                 }
-                send_reply(handled->message, client, length, local);
-                log(client, Transport::udp, *handled);
             } catch (...) {
                 // One bad query must not stop the server.
             }
@@ -274,11 +360,23 @@ private:
             ok = read_from(connection);
         }
         if (ok) {
+            busy_connection_ = fd;
             answer_frames(connection);
+            busy_connection_ = -1;
             ok = flush(connection);
         }
-        if (!ok || (connection.peer_closed && connection.pending() == 0) ||
-            ((events & (EPOLLHUP | EPOLLERR)) && !(connection.registered & EPOLLIN))) {
+        if (!ok || ((events & (EPOLLHUP | EPOLLERR)) && !(connection.registered & EPOLLIN))) {
+            close_connection(it);
+            return;
+        }
+        settle(it);
+    }
+
+    // Closes a connection that is finished (the client closed it and every
+    // answer is sent), otherwise updates its epoll interest.
+    void settle(std::unordered_map<int, Connection>::iterator it) {
+        Connection& connection = it->second;
+        if (connection.peer_closed && connection.pending() == 0 && connection.forwarding == 0) {
             close_connection(it);
             return;
         }
@@ -325,21 +423,32 @@ private:
             const std::span query(in.data() + consumed + 2, length);
             consumed += 2 + length;
             try {
-                auto handled = handle_query(index_, zones_, query, Transport::tcp);
-                if (!handled) {
-                    continue;
+                auto handling = handle_or_forward(index_, zones_, query, Transport::tcp, forwarding_);
+                if (auto* handled = std::get_if<HandledPacket>(&handling)) {
+                    append_frame(connection, handled->message);
+                    log(connection.client, Transport::tcp, *handled);
+                } else if (auto* forward = std::get_if<ForwardQuery>(&handling)) {
+                    ForwardClient target;
+                    target.query = std::move(forward->query);
+                    target.limit = forward->limit;
+                    target.transport = Transport::tcp;
+                    target.client = connection.client;
+                    target.connection = connection.fd.get();
+                    ++connection.forwarding;
+                    start_forward(query, std::move(target));
                 }
-                const std::size_t size = handled->message.size();
-                connection.out.push_back(static_cast<std::uint8_t>(size >> 8));
-                connection.out.push_back(static_cast<std::uint8_t>(size & 0xff));
-                connection.out.insert(connection.out.end(), handled->message.begin(),
-                                      handled->message.end());
-                log(connection.client, Transport::tcp, *handled);
             } catch (...) {
                 // One bad query must not stop the server.
             }
         }
         in.erase(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(consumed));
+    }
+
+    static void append_frame(Connection& connection, const std::vector<std::uint8_t>& message) {
+        const std::size_t size = message.size();
+        connection.out.push_back(static_cast<std::uint8_t>(size >> 8));
+        connection.out.push_back(static_cast<std::uint8_t>(size & 0xff));
+        connection.out.insert(connection.out.end(), message.begin(), message.end());
     }
 
     // Sends as much pending output as the socket takes. False on an error.
@@ -384,20 +493,27 @@ private:
     }
 
     void close_connection(std::unordered_map<int, Connection>::iterator it) {
+        cancel_forwards_of(it->first);
         ::epoll_ctl(epoll_, EPOLL_CTL_DEL, it->first, nullptr);
         connections_.erase(it);
     }
 
-    // Milliseconds until the next connection goes idle, or -1 with none open.
+    // Milliseconds until the next connection goes idle or forwarded query
+    // times out, or -1 with neither.
     int next_timeout() const {
-        if (connections_.empty()) {
-            return -1;
-        }
         auto earliest = Clock::time_point::max();
         for (const auto& [fd, connection] : connections_) {
-            earliest = std::min(earliest, connection.last_active);
+            if (connection.forwarding == 0) {
+                earliest = std::min(earliest, connection.last_active + options_.tcp_idle_timeout);
+            }
         }
-        const auto remaining = earliest + options_.tcp_idle_timeout - Clock::now();
+        if (const auto deadline = forwarder_.next_deadline()) {
+            earliest = std::min(earliest, *deadline);
+        }
+        if (earliest == Clock::time_point::max()) {
+            return -1;
+        }
+        const auto remaining = earliest - Clock::now();
         if (remaining <= Clock::duration::zero()) {
             return 0;
         }
@@ -408,9 +524,288 @@ private:
     void close_idle() {
         const auto now = Clock::now();
         for (auto it = connections_.begin(); it != connections_.end();) {
-            if (now - it->second.last_active >= options_.tcp_idle_timeout) {
+            if (it->second.forwarding == 0 && now - it->second.last_active >= options_.tcp_idle_timeout) {
                 ::epoll_ctl(epoll_, EPOLL_CTL_DEL, it->first, nullptr);
                 it = connections_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    // Hands a query to the forwarder (v2 spec §6), or answers SERVFAIL when
+    // too many are already in flight.
+    void start_forward(std::span<const std::uint8_t> packet, ForwardClient client) {
+        if (forwarder_.in_flight() >= options_.max_forwarded_queries) {
+            deliver(client, forwarded_response(client.query, client.limit, std::nullopt));
+            return;
+        }
+        auto action = forwarder_.start(packet, Clock::now());
+        forwards_.emplace(action_id(action), std::move(client));
+        perform(std::move(action));
+    }
+
+    // Carries out a forwarder action. A socket that cannot be opened counts as
+    // a failed attempt, so the next upstream is tried at once.
+    void perform(Forwarder::Action action) {
+        for (;;) {
+            if (auto* finish = std::get_if<Forwarder::Finish>(&action)) {
+                finish_forward(*finish);
+                return;
+            }
+            const auto& send = std::get<Forwarder::Send>(action);
+            if (open_upstream(send)) {
+                return;
+            }
+            auto next = forwarder_.on_error(send.id, Clock::now());
+            if (!next) {
+                return;
+            }
+            action = std::move(*next);
+        }
+    }
+
+    // Opens the socket for one attempt and sends the query (TCP sends once
+    // connected). Closes the query's earlier socket first.
+    bool open_upstream(const Forwarder::Send& send) {
+        const auto client = forwards_.find(send.id);
+        if (client == forwards_.end()) {
+            return false;
+        }
+        close_upstream(client->second.upstream_fd);
+        client->second.upstream_fd = -1;
+
+        UpstreamSocket socket;
+        socket.id = send.id;
+        socket.transport = send.transport;
+        socket.upstream = forwarder_.upstreams()[send.upstream];
+        sockaddr_storage address{};
+        socklen_t length = 0;
+        if (!to_sockaddr(socket.upstream, address, length)) {
+            return false;
+        }
+        const int type = send.transport == Transport::udp ? SOCK_DGRAM : SOCK_STREAM;
+        socket.fd = UniqueFd(::socket(address.ss_family, type | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+        if (!socket.fd) {
+            return false;
+        }
+        const int fd = socket.fd.get();
+        const int connected = ::connect(fd, reinterpret_cast<const sockaddr*>(&address), length);
+        std::uint32_t events = EPOLLIN;
+        if (send.transport == Transport::udp) {
+            // A connected UDP socket only receives from the upstream, and
+            // reports an ICMP error as a failed recv.
+            if (connected != 0 ||
+                ::send(fd, send.message.data(), send.message.size(), MSG_NOSIGNAL) < 0) {
+                return false;
+            }
+        } else {
+            if (connected != 0 && errno != EINPROGRESS) {
+                return false;
+            }
+            socket.connected = connected == 0;
+            const std::size_t size = send.message.size();
+            socket.out.push_back(static_cast<std::uint8_t>(size >> 8));
+            socket.out.push_back(static_cast<std::uint8_t>(size & 0xff));
+            socket.out.insert(socket.out.end(), send.message.begin(), send.message.end());
+            events |= EPOLLOUT;
+        }
+        if (!epoll_add(epoll_, fd, events)) {
+            return false;
+        }
+        client->second.upstream_fd = fd;
+        upstream_sockets_.emplace(fd, std::move(socket));
+        return true;
+    }
+
+    void close_upstream(int fd) {
+        if (fd < 0) {
+            return;
+        }
+        if (const auto it = upstream_sockets_.find(fd); it != upstream_sockets_.end()) {
+            ::epoll_ctl(epoll_, EPOLL_CTL_DEL, fd, nullptr);
+            upstream_sockets_.erase(it);
+        }
+    }
+
+    void serve_upstream(int fd, std::uint32_t events) {
+        const auto it = upstream_sockets_.find(fd);
+        if (it == upstream_sockets_.end()) {
+            return;
+        }
+        if (it->second.transport == Transport::udp) {
+            read_udp_reply(it->second);
+        } else {
+            serve_tcp_upstream(it->second, events);
+        }
+    }
+
+    // The attempt's socket failed: on to the next upstream.
+    void upstream_failed(Forwarder::Id id) {
+        if (auto action = forwarder_.on_error(id, Clock::now())) {
+            perform(std::move(*action));
+        }
+    }
+
+    // Reads datagrams until one is accepted (which may close the socket).
+    void read_udp_reply(UpstreamSocket& socket) {
+        const Forwarder::Id id = socket.id;
+        for (;;) {
+            sockaddr_storage from{};
+            socklen_t length = sizeof from;
+            const ssize_t received = ::recvfrom(socket.fd.get(), buffer_.data(), buffer_.size(),
+                                                MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&from), &length);
+            if (received < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                    upstream_failed(id);
+                }
+                return;
+            }
+            auto action = forwarder_.on_reply(
+                id, from_sockaddr(from), Transport::udp,
+                std::span(buffer_.data(), static_cast<std::size_t>(received)), Clock::now());
+            if (action) {
+                perform(std::move(*action));
+                return;
+            }
+        }
+    }
+
+    // Connects, writes the length-prefixed query, then reads one framed
+    // reply. Any failure, an early close, or a reply the forwarder ignores
+    // moves on to the next upstream.
+    void serve_tcp_upstream(UpstreamSocket& socket, std::uint32_t events) {
+        const Forwarder::Id id = socket.id;
+        const int fd = socket.fd.get();
+        if (events & EPOLLERR) {
+            upstream_failed(id);
+            return;
+        }
+        if (!socket.connected && (events & (EPOLLOUT | EPOLLHUP))) {
+            int error = 0;
+            socklen_t size = sizeof error;
+            if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error != 0) {
+                upstream_failed(id);
+                return;
+            }
+            socket.connected = true;
+        }
+        if (!socket.connected) {
+            return;
+        }
+        if (socket.out_sent < socket.out.size()) {
+            while (socket.out_sent < socket.out.size()) {
+                const ssize_t sent = ::send(fd, socket.out.data() + socket.out_sent,
+                                            socket.out.size() - socket.out_sent, MSG_NOSIGNAL);
+                if (sent > 0) {
+                    socket.out_sent += static_cast<std::size_t>(sent);
+                } else if (sent < 0 && errno == EINTR) {
+                    continue;
+                } else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                    return;
+                } else {
+                    upstream_failed(id);
+                    return;
+                }
+            }
+            epoll_event event{};
+            event.events = EPOLLIN;
+            event.data.fd = fd;
+            ::epoll_ctl(epoll_, EPOLL_CTL_MOD, fd, &event);
+        }
+        bool closed = false;
+        for (;;) {
+            const ssize_t received = ::recv(fd, buffer_.data(), buffer_.size(), MSG_DONTWAIT);
+            if (received > 0) {
+                socket.in.insert(socket.in.end(), buffer_.begin(), buffer_.begin() + received);
+                continue;
+            }
+            if (received == 0) {
+                closed = true;
+                break;
+            }
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                upstream_failed(id);
+                return;
+            }
+            break;
+        }
+        auto& in = socket.in;
+        if (in.size() >= 2) {
+            const std::size_t length = (std::size_t{in[0]} << 8) | in[1];
+            if (in.size() - 2 >= length) {
+                const std::vector<std::uint8_t> reply(in.begin() + 2,
+                                                      in.begin() + 2 + static_cast<std::ptrdiff_t>(length));
+                auto action = forwarder_.on_reply(id, socket.upstream, Transport::tcp, reply, Clock::now());
+                if (action) {
+                    perform(std::move(*action));
+                } else {
+                    upstream_failed(id);
+                }
+                return;
+            }
+        }
+        if (closed || (events & EPOLLHUP)) {
+            upstream_failed(id);
+        }
+    }
+
+    // The forwarder is done with a query: answer its client.
+    void finish_forward(const Forwarder::Finish& finish) {
+        const auto it = forwards_.find(finish.id);
+        if (it == forwards_.end()) {
+            return;
+        }
+        ForwardClient client = std::move(it->second);
+        forwards_.erase(it);
+        close_upstream(client.upstream_fd);
+        std::optional<std::span<const std::uint8_t>> reply;
+        if (finish.reply) {
+            reply = std::span<const std::uint8_t>(*finish.reply);
+        }
+        deliver(client, forwarded_response(client.query, client.limit, reply));
+    }
+
+    // Sends a forwarded query's answer to its client and logs it.
+    void deliver(const ForwardClient& client, const HandledPacket& handled) {
+        if (client.transport == Transport::udp) {
+            send_reply(handled.message, client.address, client.length, client.local);
+            log(client.client, Transport::udp, handled);
+            return;
+        }
+        const auto it = connections_.find(client.connection);
+        if (it == connections_.end()) {
+            return;
+        }
+        Connection& connection = it->second;
+        append_frame(connection, handled.message);
+        log(client.client, Transport::tcp, handled);
+        if (connection.forwarding > 0) {
+            --connection.forwarding;
+        }
+        if (client.connection == busy_connection_) {
+            return; // serve_connection flushes once it has read every frame
+        }
+        if (!flush(connection)) {
+            close_connection(it);
+            return;
+        }
+        settle(it);
+    }
+
+    // Drops the forwarded queries of a TCP connection that is closing.
+    void cancel_forwards_of(int connection) {
+        for (auto it = forwards_.begin(); it != forwards_.end();) {
+            if (it->second.transport == Transport::tcp && it->second.connection == connection) {
+                forwarder_.cancel(it->first);
+                close_upstream(it->second.upstream_fd);
+                it = forwards_.erase(it);
             } else {
                 ++it;
             }
@@ -432,6 +827,11 @@ private:
     int tcp_;
     std::vector<std::uint8_t> buffer_;
     std::unordered_map<int, Connection> connections_;
+    Forwarder forwarder_;
+    bool forwarding_;
+    std::unordered_map<Forwarder::Id, ForwardClient> forwards_;
+    std::unordered_map<int, UpstreamSocket> upstream_sockets_; // by fd
+    int busy_connection_ = -1; // the connection whose frames are being answered
 };
 
 } // namespace
