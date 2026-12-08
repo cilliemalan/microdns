@@ -67,6 +67,7 @@ struct LocalAddress {
 struct ForwardClient {
     Query query;
     std::size_t limit = max_message_size;
+    std::vector<ResourceRecord> chain; // a local CNAME chain to complete
     Transport transport = Transport::udp;
     std::string client; // formatted, for the log
     // UDP: where the answer goes, and from which local address.
@@ -235,12 +236,13 @@ private:
                     ForwardClient target;
                     target.query = std::move(forward->query);
                     target.limit = forward->limit;
+                    target.chain = std::move(forward->chain);
                     target.transport = Transport::udp;
                     target.client = format_endpoint(client);
                     target.address = client;
                     target.length = length;
                     target.local = local;
-                    start_forward(packet, std::move(target));
+                    start_forward(forward->message, std::move(target));
                 }
             } catch (...) {
                 // One bad query must not stop the server.
@@ -431,11 +433,12 @@ private:
                     ForwardClient target;
                     target.query = std::move(forward->query);
                     target.limit = forward->limit;
+                    target.chain = std::move(forward->chain);
                     target.transport = Transport::tcp;
                     target.client = connection.client;
                     target.connection = connection.fd.get();
                     ++connection.forwarding;
-                    start_forward(query, std::move(target));
+                    start_forward(forward->message, std::move(target));
                 }
             } catch (...) {
                 // One bad query must not stop the server.
@@ -537,7 +540,7 @@ private:
     // too many are already in flight.
     void start_forward(std::span<const std::uint8_t> packet, ForwardClient client) {
         if (forwarder_.in_flight() >= options_.max_forwarded_queries) {
-            deliver(client, forwarded_response(client.query, client.limit, std::nullopt));
+            deliver(client, forwarded_response(client.query, client.limit, std::nullopt, client.chain));
             return;
         }
         auto action = forwarder_.start(packet, Clock::now());
@@ -769,7 +772,7 @@ private:
         if (finish.reply) {
             reply = std::span<const std::uint8_t>(*finish.reply);
         }
-        deliver(client, forwarded_response(client.query, client.limit, reply));
+        deliver(client, forwarded_response(client.query, client.limit, reply, client.chain));
     }
 
     // Sends a forwarded query's answer to its client and logs it.

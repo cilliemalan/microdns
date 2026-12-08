@@ -69,20 +69,30 @@ void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const SoaData&
     writer.u32(data.minimum);
 }
 
+void encode_rdata(ByteWriter& writer, NameCompressor&, const OpaqueData& data) {
+    writer.bytes(data.rdata);
+}
+
 void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& name,
                             std::uint32_t ttl, const ResponseData& data) {
     compressor.encode(writer, name);
-    const std::uint16_t type = std::visit(
-        [](const auto& d) -> std::uint16_t {
-            if constexpr (std::is_same_v<std::decay_t<decltype(d)>, SoaData>) {
-                return type_soa;
+    std::uint16_t type = 0;
+    std::uint16_t rrclass = class_in;
+    std::visit(
+        [&](const auto& d) {
+            using T = std::decay_t<decltype(d)>;
+            if constexpr (std::is_same_v<T, SoaData>) {
+                type = type_soa;
+            } else if constexpr (std::is_same_v<T, OpaqueData>) {
+                type = d.type;
+                rrclass = d.rrclass;
             } else {
-                return type_code(record_type_of(d));
+                type = type_code(record_type_of(d));
             }
         },
         data);
     writer.u16(type);
-    writer.u16(class_in);
+    writer.u16(rrclass);
     writer.u32(ttl);
     const std::size_t length_offset = writer.size();
     writer.u16(0);

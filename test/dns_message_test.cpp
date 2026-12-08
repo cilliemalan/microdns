@@ -316,3 +316,120 @@ TEST(EncodeResponse, AnAuthorityRecordCanPushAResponseOverTheLimit) {
     EXPECT_FALSE(header_of(full).tc);
     EXPECT_TRUE(header_of(microdns::encode_response(response, full.size() - 1)).tc);
 }
+
+TEST(EncodeQuery, EncodesTheQuestionIdAndRd) {
+    const Bytes message = microdns::encode_query(0x4321, api_a, true, false);
+    const auto parsed = microdns::parse_query(message);
+    const auto* query = std::get_if<Query>(&parsed);
+    ASSERT_TRUE(query);
+    EXPECT_EQ(query->header.id, 0x4321);
+    EXPECT_TRUE(query->header.rd);
+    EXPECT_FALSE(query->header.qr);
+    EXPECT_EQ(query->question, api_a);
+    EXPECT_FALSE(query->edns.has_value());
+}
+
+TEST(EncodeQuery, AddsAnOptWhenAsked) {
+    const auto parsed = microdns::parse_query(microdns::encode_query(1, api_a, false, true));
+    const auto* query = std::get_if<Query>(&parsed);
+    ASSERT_TRUE(query);
+    EXPECT_FALSE(query->header.rd);
+    ASSERT_TRUE(query->edns.has_value());
+    EXPECT_EQ(query->edns->udp_payload_size, microdns::edns_payload_size);
+}
+
+namespace {
+
+// Appends one record with raw RDATA bytes, the owner compressed.
+void write_record(ByteWriter& writer, NameCompressor& compressor, const WireName& owner, std::uint16_t type,
+                  const Bytes& rdata) {
+    compressor.encode(writer, owner);
+    writer.u16(type);
+    writer.u16(microdns::class_in);
+    writer.u32(300);
+    writer.u16(static_cast<std::uint16_t>(rdata.size()));
+    writer.bytes(rdata);
+}
+
+Bytes wire(const WireName& name) {
+    ByteWriter writer;
+    microdns::encode_uncompressed(writer, name);
+    return writer.take();
+}
+
+} // namespace
+
+TEST(DecodeAnswers, ReturnsTheHeaderAndAnswerRecords) {
+    Response response = a_response(2);
+    response.aa = false;
+    response.rcode = Rcode::nxdomain;
+    const auto answer = microdns::decode_answers(microdns::encode_response(response));
+    ASSERT_TRUE(answer.has_value()) << answer.error();
+    EXPECT_EQ(answer->header.id, 0x1234);
+    EXPECT_EQ(answer->header.rcode, static_cast<std::uint8_t>(Rcode::nxdomain));
+    ASSERT_EQ(answer->records.size(), 2u);
+    EXPECT_EQ(answer->records[0].name, api_a.name);
+    EXPECT_EQ(answer->records[0].ttl, 60u);
+    EXPECT_EQ(answer->records[1].data,
+              (microdns::ResponseData{microdns::OpaqueData{1, microdns::class_in, {192, 0, 2, 2}}}));
+}
+
+TEST(DecodeAnswers, ExpandsCompressedNamesInRdata) {
+    // A CNAME whose target and an MX whose exchange point back into the
+    // question name; the expanded bytes must stand alone.
+    Header header{.id = 7, .qr = true, .qdcount = 1, .ancount = 2};
+    ByteWriter writer;
+    NameCompressor compressor;
+    microdns::encode_header(writer, header);
+    microdns::encode_question(writer, compressor, api_a);
+    const Bytes pointer{0xc0, 12}; // the question name
+    write_record(writer, compressor, WireName{{"www", "test"}}, 5, pointer);
+    write_record(writer, compressor, api_a.name, 15, {0, 10, 0xc0, 12});
+    const auto answer = microdns::decode_answers(writer.data());
+    ASSERT_TRUE(answer.has_value()) << answer.error();
+    ASSERT_EQ(answer->records.size(), 2u);
+    EXPECT_EQ(answer->records[0].name, (WireName{{"www", "test"}}));
+    EXPECT_EQ(std::get<microdns::OpaqueData>(answer->records[0].data).rdata, wire(api_a.name));
+    Bytes mx{0, 10};
+    const Bytes name = wire(api_a.name);
+    mx.insert(mx.end(), name.begin(), name.end());
+    EXPECT_EQ(std::get<microdns::OpaqueData>(answer->records[1].data).rdata, mx);
+
+    // Re-encoded in another message, the records keep their meaning.
+    Response relayed;
+    relayed.answers = answer->records;
+    const auto again = microdns::decode_answers(microdns::encode_response(relayed));
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(again->records, answer->records);
+}
+
+TEST(DecodeAnswers, CopiesOtherRdataAsIs) {
+    Header header{.qr = true, .qdcount = 1, .ancount = 1};
+    ByteWriter writer;
+    NameCompressor compressor;
+    microdns::encode_header(writer, header);
+    microdns::encode_question(writer, compressor, api_a);
+    const Bytes rdata{0xc0, 12, 1, 2, 3}; // type 99: not interpreted
+    write_record(writer, compressor, api_a.name, 99, rdata);
+    const auto answer = microdns::decode_answers(writer.data());
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ(answer->records[0].data, (microdns::ResponseData{microdns::OpaqueData{99, microdns::class_in, rdata}}));
+}
+
+TEST(DecodeAnswers, RejectsMalformedReplies) {
+    EXPECT_FALSE(microdns::decode_answers(Bytes{1, 2, 3}).has_value());
+
+    Response response = a_response(1);
+    Bytes truncated = microdns::encode_response(response);
+    truncated.pop_back();
+    EXPECT_FALSE(microdns::decode_answers(truncated).has_value());
+
+    // A CNAME whose RDLENGTH covers more than its name.
+    Header header{.qr = true, .qdcount = 1, .ancount = 1};
+    ByteWriter writer;
+    NameCompressor compressor;
+    microdns::encode_header(writer, header);
+    microdns::encode_question(writer, compressor, api_a);
+    write_record(writer, compressor, api_a.name, 5, {0xc0, 12, 0});
+    EXPECT_FALSE(microdns::decode_answers(writer.data()).has_value());
+}

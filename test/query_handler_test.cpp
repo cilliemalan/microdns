@@ -395,3 +395,127 @@ TEST(ForwardedResponseTest, ServfailWithoutAReply) {
     EXPECT_EQ(handled.rcode, Rcode::servfail);
     EXPECT_EQ(handled.source, QuerySource::forwarded);
 }
+
+TEST_F(QueryHandlerTest, PlainForwardSendsTheClientsPacket) {
+    const auto packet = make_query(WireName{{"nope", "example"}}, A);
+    const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, true);
+    const auto* forward = std::get_if<ForwardQuery>(&handling);
+    ASSERT_TRUE(forward);
+    EXPECT_EQ(forward->message, packet);
+    EXPECT_TRUE(forward->chain.empty());
+}
+
+TEST_F(QueryHandlerTest, ACnameToAnOutsideNameForwardsItsTarget) {
+    add("alias.test", CnameData{ok(DomainName::parse("www.example"))});
+    const auto packet = make_query(WireName{{"ALIAS", "test"}}, A, {.edns_payload = 4096});
+    const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, true);
+    const auto* forward = std::get_if<ForwardQuery>(&handling);
+    ASSERT_TRUE(forward);
+    ASSERT_EQ(forward->chain.size(), 1u);
+    EXPECT_EQ(forward->chain[0].name, (WireName{{"ALIAS", "test"}}));
+    EXPECT_EQ(forward->query.question.name, (WireName{{"ALIAS", "test"}}));
+
+    const auto sent = parse_query(forward->message);
+    const auto* query = std::get_if<Query>(&sent);
+    ASSERT_TRUE(query);
+    EXPECT_EQ(query->header.id, 0xbeef);
+    EXPECT_TRUE(query->header.rd);
+    EXPECT_EQ(query->question, (Question{WireName{{"www", "example"}}, A, class_in}));
+    EXPECT_TRUE(query->edns.has_value());
+
+    // Without forwarding the chain is answered locally, as in v1.
+    const auto local = handle_or_forward(index_, zones_, packet, Transport::udp, false);
+    ASSERT_TRUE(std::holds_alternative<HandledPacket>(local));
+    EXPECT_EQ(std::get<HandledPacket>(local).rcode, Rcode::nxdomain);
+}
+
+namespace {
+
+const WireName alias_test{{"alias", "test"}};
+const WireName www_example{{"www", "example"}};
+
+std::vector<ResourceRecord> alias_chain() {
+    return {ResourceRecord{alias_test, 60, ResponseData{RecordData{CnameData{ok(DomainName::parse("www.example"))}}}}};
+}
+
+// The query microdns sends for the chain's target, parsed.
+Query target_query(bool edns = false) {
+    return parsed(encode_query(0xbeef, Question{www_example, A, class_in}, true, edns));
+}
+
+std::vector<ResourceRecord> answers_of(const Bytes& message) {
+    auto decoded = decode_answers(message);
+    EXPECT_TRUE(decoded.has_value());
+    return decoded ? decoded->records : std::vector<ResourceRecord>{};
+}
+
+} // namespace
+
+TEST(ForwardedResponseTest, AppendsUpstreamAnswersToTheChain) {
+    const Query query = parsed(make_query(alias_test, A));
+    const Bytes reply = upstream_reply(target_query(), 2);
+    const HandledPacket handled = forwarded_response(query, 512, reply, alias_chain());
+    const Header header = header_of(handled.message);
+    EXPECT_EQ(header.id, 0xbeef);
+    EXPECT_FALSE(header.aa);
+    EXPECT_TRUE(header.ra);
+    EXPECT_TRUE(header.rd);
+    EXPECT_EQ(header.rcode, 0);
+    EXPECT_EQ(handled.rcode, Rcode::noerror);
+    EXPECT_EQ(handled.answers, 3u);
+    EXPECT_EQ(handled.source, QuerySource::forwarded);
+    EXPECT_EQ(handled.question, query.question);
+
+    ByteReader reader(handled.message);
+    decode_header(reader);
+    EXPECT_EQ(*decode_question(reader), query.question);
+    const auto answers = answers_of(handled.message);
+    ASSERT_EQ(answers.size(), 3u);
+    EXPECT_EQ(answers[0].name, alias_test);
+    EXPECT_EQ(std::get<OpaqueData>(answers[0].data).type, type_code(RecordType::CNAME));
+    EXPECT_EQ(answers[1].name, www_example);
+    EXPECT_EQ(answers[1].ttl, 300u);
+    EXPECT_EQ(answers[2].data, (ResponseData{OpaqueData{A, class_in, {203, 0, 113, 1}}}));
+}
+
+TEST(ForwardedResponseTest, AChainTakesTheUpstreamRcode) {
+    const Query query = parsed(make_query(alias_test, A, {.edns_payload = 1232}));
+    const Bytes reply = upstream_reply(target_query(true), 0, Rcode::nxdomain);
+    const HandledPacket handled = forwarded_response(query, 1232, reply, alias_chain());
+    const Header header = header_of(handled.message);
+    EXPECT_EQ(header.rcode, static_cast<std::uint8_t>(Rcode::nxdomain));
+    EXPECT_FALSE(header.aa);
+    EXPECT_EQ(header.ancount, 1);
+    EXPECT_EQ(header.arcount, 1); // the client's OPT is answered
+    EXPECT_EQ(handled.rcode, Rcode::nxdomain);
+}
+
+TEST(ForwardedResponseTest, AChainWithoutAReplyIsServfailWithTheChain) {
+    const Query query = parsed(make_query(alias_test, A));
+    for (const auto& reply : {std::optional<Bytes>{}, std::optional<Bytes>{Bytes{1, 2, 3}}}) {
+        std::optional<std::span<const std::uint8_t>> view;
+        if (reply) {
+            view = std::span<const std::uint8_t>(*reply);
+        }
+        const HandledPacket handled = forwarded_response(query, 512, view, alias_chain());
+        const Header header = header_of(handled.message);
+        EXPECT_EQ(header.rcode, static_cast<std::uint8_t>(Rcode::servfail));
+        EXPECT_FALSE(header.aa);
+        EXPECT_TRUE(header.ra);
+        EXPECT_EQ(handled.rcode, Rcode::servfail);
+        EXPECT_EQ(handled.answers, 1u);
+        EXPECT_EQ(answers_of(handled.message)[0].name, alias_test);
+    }
+}
+
+TEST(ForwardedResponseTest, AChainOverTheClientsLimitIsTruncated) {
+    const Query query = parsed(make_query(alias_test, A));
+    const Bytes reply = upstream_reply(target_query(), 40);
+    const HandledPacket handled = forwarded_response(query, 512, reply, alias_chain());
+    ASSERT_LE(handled.message.size(), 512u);
+    const Header header = header_of(handled.message);
+    EXPECT_TRUE(header.tc);
+    EXPECT_EQ(header.ancount, 0);
+    EXPECT_EQ(handled.answers, 0u);
+    EXPECT_EQ(handled.rcode, Rcode::noerror);
+}

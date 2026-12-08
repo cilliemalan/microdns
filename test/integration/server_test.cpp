@@ -186,3 +186,72 @@ TEST(ServerStartup, StartupLogListsConfigZonesAndUpstreams) {
     EXPECT_EQ(lines[lines.size() - 2], "zones: internal (config), test (config)");
     EXPECT_EQ(lines.back(), "upstreams: 127.0.0.1:5353");
 }
+
+// Two whole servers: the second forwards to the first through
+// MICRODNS_UPSTREAM, as a container would be configured.
+TEST(ServerForwarding, ForwardsThroughMicrodnsUpstream) {
+    Config upstream_config;
+    upstream_config.bind_address = "127.0.0.1";
+    upstream_config.dns_port = 0;
+    upstream_config.http_port = 0;
+    upstream_config.log_queries = false;
+    auto upstream = Server::start(upstream_config);
+    ASSERT_TRUE(upstream.has_value()) << upstream.error();
+    auto created = http_request((*upstream)->http_port(), "POST", "/records",
+                                R"({"name":"www.example","type":"A","address":"203.0.113.1"})");
+    ASSERT_TRUE(created);
+    ASSERT_EQ(created->status, 201);
+
+    const std::string upstream_address = "127.0.0.1:" + std::to_string((*upstream)->dns_port());
+    auto config = Config::from_env([&](std::string_view name) -> std::optional<std::string> {
+        if (name == "MICRODNS_BIND") return "127.0.0.1";
+        if (name == "MICRODNS_DNS_PORT" || name == "MICRODNS_HTTP_PORT") return "0";
+        if (name == "MICRODNS_LOG_QUERIES") return "0";
+        if (name == "MICRODNS_ZONES") return "internal";
+        if (name == "MICRODNS_UPSTREAM") return upstream_address;
+        return std::nullopt;
+    });
+    ASSERT_TRUE(config.has_value()) << config.error();
+    auto server = Server::start(*config);
+    ASSERT_TRUE(server.has_value()) << server.error();
+    const std::uint16_t dns = (*server)->dns_port();
+    const std::uint16_t http = (*server)->http_port();
+    auto alias = http_request(http, "POST", "/records",
+                              R"({"name":"alias.internal","type":"CNAME","target":"www.example"})");
+    ASSERT_TRUE(alias);
+    ASSERT_EQ(alias->status, 201);
+
+    const auto ask = [&](const std::string& name) {
+        auto reply = udp_exchange(dns, make_query(name, A));
+        return reply ? decode_result(*reply) : std::nullopt;
+    };
+    const auto forwarded = ask("www.example");
+    ASSERT_TRUE(forwarded);
+    EXPECT_EQ(forwarded->header.rcode, 0);
+    EXPECT_TRUE(forwarded->header.ra);
+    ASSERT_EQ(forwarded->answers.size(), 1u);
+    EXPECT_EQ(forwarded->answers[0].rdata, (test::Bytes{203, 0, 113, 1}));
+
+    const auto chained = ask("alias.internal");
+    ASSERT_TRUE(chained);
+    EXPECT_EQ(chained->header.rcode, 0);
+    EXPECT_FALSE(chained->header.aa);
+    ASSERT_EQ(chained->answers.size(), 2u);
+    EXPECT_EQ(chained->answers[1].rdata, (test::Bytes{203, 0, 113, 1}));
+
+    // Inside a zone an unknown name is answered locally.
+    const auto in_zone = ask("nope.internal");
+    ASSERT_TRUE(in_zone);
+    EXPECT_EQ(in_zone->header.rcode, 3);
+    EXPECT_TRUE(in_zone->header.aa);
+
+    auto queries = http_request(http, "GET", "/queries");
+    ASSERT_TRUE(queries);
+    ASSERT_EQ(queries->status, 200);
+    const auto body = json::parse(queries->body);
+    const auto& entries = body.is_array() ? body : body.at("queries");
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_EQ(entries[0]["source"], "forwarded");
+    EXPECT_EQ(entries[1]["source"], "forwarded");
+    EXPECT_EQ(entries[2]["source"], "local");
+}

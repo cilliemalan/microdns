@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <variant>
+#include <vector>
 
 #include "microdns/record.hpp"
 #include "microdns/wire_bytes.hpp"
@@ -26,8 +27,20 @@ struct SoaData {
     friend bool operator==(const SoaData&, const SoaData&) = default;
 };
 
-// The data of a record in a response: a stored type or a synthesized SOA.
-using ResponseData = std::variant<RecordData, SoaData>;
+// A record relayed from an upstream resolver (v2 spec §5): any type and
+// class, with RDATA kept as bytes. Names in the RDATA of the RFC 1035 types
+// that may be compressed are stored expanded, so the bytes stand alone.
+struct OpaqueData {
+    std::uint16_t type = 0;
+    std::uint16_t rrclass = 0;
+    std::vector<std::uint8_t> rdata;
+
+    friend bool operator==(const OpaqueData&, const OpaqueData&) = default;
+};
+
+// The data of a record in a response: a stored type, a synthesized SOA, or a
+// record relayed from an upstream.
+using ResponseData = std::variant<RecordData, SoaData, OpaqueData>;
 
 // The SOA type code (RFC 1035).
 inline constexpr std::uint16_t type_soa = 6;
@@ -48,8 +61,11 @@ void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const RecordDa
 // RFC 3597 §4 permits for SOA), then the five 32-bit counters.
 void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const SoaData& data);
 
-// Appends a whole resource record (RFC 1035 §4.1.3) in class IN: `name`
-// (compressed), type, class, TTL, RDLENGTH and RDATA.
+// Appends relayed RDATA as stored.
+void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const OpaqueData& data);
+
+// Appends a whole resource record (RFC 1035 §4.1.3): `name` (compressed),
+// type, class (IN, or the relayed record's own), TTL, RDLENGTH and RDATA.
 void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& name,
                             std::uint32_t ttl, const ResponseData& data);
 

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string>
@@ -81,5 +82,22 @@ inline constexpr std::size_t max_message_size = 65535;
 // rest in the OPT record.
 std::vector<std::uint8_t> encode_response(const Response& response,
                                           std::size_t size_limit = max_message_size);
+
+// Encodes a query with one question, the given ID and RD, and (when `edns`)
+// an OPT record advertising microdns's own UDP payload size.
+std::vector<std::uint8_t> encode_query(std::uint16_t id, const Question& question, bool rd, bool edns);
+
+// The answer section of a reply from an upstream resolver.
+struct UpstreamAnswer {
+    Header header;
+    std::vector<ResourceRecord> records; // OpaqueData, in the reply's order
+};
+
+// Decodes the header and answer records of a reply. Owner names keep their
+// spelling; names in the RDATA of the RFC 1035 types that may be compressed
+// (NS, MD, MF, CNAME, SOA, MB, MG, MR, PTR, MINFO, MX; RFC 3597 §4) are
+// expanded so each record stands alone. Other RDATA is copied as is. An error
+// for a truncated or malformed header, question or answer record.
+std::expected<UpstreamAnswer, std::string> decode_answers(std::span<const std::uint8_t> reply);
 
 } // namespace microdns

@@ -1,5 +1,6 @@
 #include "microdns/query_handler.hpp"
 
+#include <iterator>
 #include <type_traits>
 #include <variant>
 
@@ -20,8 +21,12 @@ Response response_to(const Header& header, std::optional<Question> question, Rco
     return response;
 }
 
-// The query goes to an upstream instead of being answered here.
-struct Forward {};
+// The query goes to an upstream instead of being answered here: as received
+// (no `target`), or as a query for the target of a local CNAME `chain`.
+struct Forward {
+    std::vector<ResourceRecord> chain;
+    std::optional<WireName> target;
+};
 
 std::variant<Response, Forward> respond_to_query(const RecordIndex::Reader& index, const ZoneSet& zones,
                                                  const Query& query, bool forwarding) {
@@ -40,10 +45,7 @@ std::variant<Response, Forward> respond_to_query(const RecordIndex::Reader& inde
     case Decision::Kind::forward:
         return Forward{};
     case Decision::Kind::forward_target:
-        // Until CNAME completion lands: the chain ends at a name with no
-        // records outside every zone, which is NXDOMAIN as in v1.
-        decision.answer.rcode = Rcode::nxdomain;
-        break;
+        return Forward{std::move(decision.answer.records), std::move(decision.target)};
     case Decision::Kind::local:
         break;
     }
@@ -66,8 +68,8 @@ std::variant<Dropped, Response, Forward> respond_or_forward(const RecordIndex::R
                 return response_to(parsed.header, parsed.question, Rcode::formerr);
             } else {
                 auto answered = respond_to_query(index, zones, parsed, forwarding);
-                if (std::holds_alternative<Forward>(answered)) {
-                    return Forward{};
+                if (auto* forward = std::get_if<Forward>(&answered)) {
+                    return std::move(*forward);
                 }
                 return std::get<Response>(std::move(answered));
             }
@@ -91,6 +93,31 @@ std::size_t limit_for(const ParsedQuery& parsed, Transport transport) {
 
 std::size_t answer_count(const std::vector<std::uint8_t>& message) {
     return (std::size_t{message[6]} << 8) | message[7];
+}
+
+// A local CNAME chain completed by an upstream reply (v2 spec §5).
+HandledPacket completed_chain(const Query& query, std::size_t limit,
+                              std::optional<std::span<const std::uint8_t>> reply,
+                              const std::vector<ResourceRecord>& chain) {
+    Response response = response_to(query.header, query.question, Rcode::servfail);
+    response.aa = false;
+    response.ra = true;
+    response.edns = query.edns.has_value();
+    response.answers = chain;
+    if (reply) {
+        if (auto upstream = decode_answers(*reply)) {
+            response.rcode = static_cast<Rcode>(upstream->header.rcode);
+            response.answers.insert(response.answers.end(), std::make_move_iterator(upstream->records.begin()),
+                                    std::make_move_iterator(upstream->records.end()));
+        }
+    }
+    HandledPacket handled;
+    handled.message = encode_response(response, limit);
+    handled.question = query.question;
+    handled.rcode = response.rcode;
+    handled.answers = answer_count(handled.message);
+    handled.source = QuerySource::forwarded;
+    return handled;
 }
 
 } // namespace
@@ -117,8 +144,16 @@ Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
     if (std::holds_alternative<Dropped>(result)) {
         return Dropped{};
     }
-    if (std::holds_alternative<Forward>(result)) {
-        return ForwardQuery{std::get<Query>(parsed), limit};
+    if (auto* forward = std::get_if<Forward>(&result)) {
+        const Query& query = std::get<Query>(parsed);
+        ForwardQuery forwarded{query, limit, {}, std::move(forward->chain)};
+        if (forward->target) {
+            const Question target{std::move(*forward->target), query.question.type, query.question.qclass};
+            forwarded.message = encode_query(query.header.id, target, query.header.rd, query.edns.has_value());
+        } else {
+            forwarded.message.assign(packet.begin(), packet.end());
+        }
+        return forwarded;
     }
     Response& response = std::get<Response>(result);
     HandledPacket handled;
@@ -151,7 +186,11 @@ std::optional<std::vector<std::uint8_t>> handle_packet(const RecordIndex& index,
 }
 
 HandledPacket forwarded_response(const Query& query, std::size_t limit,
-                                 std::optional<std::span<const std::uint8_t>> reply) {
+                                 std::optional<std::span<const std::uint8_t>> reply,
+                                 const std::vector<ResourceRecord>& chain) {
+    if (!chain.empty()) {
+        return completed_chain(query, limit, reply, chain);
+    }
     HandledPacket handled;
     handled.question = query.question;
     handled.source = QuerySource::forwarded;

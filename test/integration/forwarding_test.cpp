@@ -31,6 +31,7 @@ using microdns::test::udp_exchange;
 namespace {
 
 constexpr std::uint16_t A = 1;
+constexpr std::uint16_t CNAME = 5;
 constexpr std::uint16_t SOA = 6;
 constexpr std::uint8_t servfail = 2;
 constexpr std::uint8_t nxdomain = 3;
@@ -41,6 +42,15 @@ void add(RecordIndex& index, int& next_id, const std::string& name, const std::s
              .ttl = 60,
              .owner = {},
              .data = *Ipv4Address::parse(address)};
+    ASSERT_TRUE(index.insert(std::move(r)));
+}
+
+void add_cname(RecordIndex& index, int& next_id, const std::string& name, const std::string& target) {
+    Record r{.id = std::to_string(++next_id),
+             .name = *DomainName::parse(name),
+             .ttl = 60,
+             .owner = {},
+             .data = CnameData{*DomainName::parse(target)}};
     ASSERT_TRUE(index.insert(std::move(r)));
 }
 
@@ -308,4 +318,63 @@ TEST_F(ForwardingTest, AnswersATcpClientThatHalfClosesAfterItsQuery) {
     ASSERT_TRUE(response);
     EXPECT_EQ(decode_result(*response)->answers.size(), 1u);
     EXPECT_TRUE(client.closed_by_peer());
+}
+
+TEST_F(ForwardingTest, ACnameToAnUpstreamNameIsCompletedUpstream) {
+    add_cname(index_, next_id_, "alias.test", "www.example");
+    QueryLogBuffer log(16);
+    start({upstream()}, {.query_log = &log});
+
+    const auto check = [](const DnsResult& result) {
+        EXPECT_EQ(result.header.id, 0x4242);
+        EXPECT_EQ(result.header.rcode, 0);
+        EXPECT_FALSE(result.header.aa);
+        EXPECT_TRUE(result.header.ra);
+        ASSERT_EQ(result.answers.size(), 2u);
+        EXPECT_EQ(result.answers[0].name, "alias.test");
+        EXPECT_EQ(result.answers[0].type, CNAME);
+        EXPECT_EQ(result.answers[1].name, "www.example");
+        EXPECT_EQ(result.answers[1].type, A);
+        EXPECT_EQ(result.answers[1].rdata, (Bytes{203, 0, 113, 1}));
+    };
+    const auto over_udp = udp("alias.test", A, {.id = 0x4242});
+    ASSERT_TRUE(over_udp);
+    check(*over_udp);
+
+    TcpDnsClient client(port());
+    ASSERT_TRUE(client.connected());
+    const auto response = client.exchange(make_query("alias.test", A, {.id = 0x4242}));
+    ASSERT_TRUE(response);
+    const auto over_tcp = decode_result(*response);
+    ASSERT_TRUE(over_tcp);
+    check(*over_tcp);
+
+    const auto entries = log.list();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].source, QuerySource::forwarded);
+    EXPECT_EQ(entries[0].answers, 2u);
+}
+
+TEST_F(ForwardingTest, ACnameChainTakesTheUpstreamsNxdomain) {
+    add_cname(index_, next_id_, "alias.test", "nowhere.example");
+    start();
+    const auto result = udp("alias.test");
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->header.rcode, nxdomain);
+    EXPECT_FALSE(result->header.aa);
+    ASSERT_EQ(result->answers.size(), 1u);
+    EXPECT_EQ(result->answers[0].type, CNAME);
+}
+
+TEST_F(ForwardingTest, ACnameChainIsServfailWhenTheUpstreamIsDown) {
+    add_cname(index_, next_id_, "alias.test", "www.example");
+    start({Upstream{"127.0.0.1", closed_udp_port()}});
+    const auto result = udp("alias.test");
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->header.rcode, servfail);
+    EXPECT_FALSE(result->header.aa);
+    EXPECT_TRUE(result->header.ra);
+    ASSERT_EQ(result->answers.size(), 1u);
+    EXPECT_EQ(result->answers[0].name, "alias.test");
+    EXPECT_EQ(result->answers[0].type, CNAME);
 }

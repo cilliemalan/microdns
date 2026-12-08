@@ -71,7 +71,112 @@ std::vector<std::uint8_t> encode(const Response& response, bool truncated) {
     return writer.take();
 }
 
+// Copies RDATA of `type` from `reader` (positioned at its start, `length`
+// bytes long) with any compressible names expanded.
+std::expected<std::vector<std::uint8_t>, std::string> expand_rdata(ByteReader& reader, std::uint16_t type,
+                                                                   std::uint16_t length) {
+    // Each entry: a name, or a run of fixed bytes.
+    enum class Part { name, u16, fixed20 };
+    std::vector<Part> layout;
+    switch (type) {
+    case 2: case 3: case 4: case 5: case 7: case 8: case 9: case 12: // NS MD MF CNAME MB MG MR PTR
+        layout = {Part::name};
+        break;
+    case 6: // SOA
+        layout = {Part::name, Part::name, Part::fixed20};
+        break;
+    case 14: // MINFO
+        layout = {Part::name, Part::name};
+        break;
+    case 15: // MX
+        layout = {Part::u16, Part::name};
+        break;
+    default: {
+        auto bytes = reader.bytes(length);
+        if (!bytes) {
+            return std::unexpected("resource record is truncated");
+        }
+        return std::vector<std::uint8_t>(bytes->begin(), bytes->end());
+    }
+    }
+    const std::size_t end = reader.position() + length;
+    if (length > reader.remaining()) {
+        return std::unexpected("resource record is truncated");
+    }
+    ByteWriter writer;
+    for (const Part part : layout) {
+        if (part == Part::name) {
+            auto name = decode_name(reader);
+            if (!name) {
+                return std::unexpected("RDATA: " + name.error());
+            }
+            encode_uncompressed(writer, *name);
+            continue;
+        }
+        auto bytes = reader.bytes(part == Part::u16 ? 2 : 20);
+        if (!bytes) {
+            return std::unexpected("resource record is truncated");
+        }
+        writer.bytes(*bytes);
+    }
+    if (reader.position() != end) {
+        return std::unexpected("RDATA length does not match its contents");
+    }
+    return writer.take();
+}
+
 } // namespace
+
+std::vector<std::uint8_t> encode_query(std::uint16_t id, const Question& question, bool rd, bool edns) {
+    Header header;
+    header.id = id;
+    header.rd = rd;
+    header.qdcount = 1;
+    header.arcount = edns ? 1 : 0;
+    ByteWriter writer;
+    NameCompressor compressor;
+    encode_header(writer, header);
+    encode_question(writer, compressor, question);
+    if (edns) {
+        encode_opt(writer, Rcode::noerror);
+    }
+    return writer.take();
+}
+
+std::expected<UpstreamAnswer, std::string> decode_answers(std::span<const std::uint8_t> reply) {
+    ByteReader reader(reply);
+    const auto header = decode_header(reader);
+    if (!header) {
+        return std::unexpected("header is truncated");
+    }
+    UpstreamAnswer answer{*header, {}};
+    for (unsigned i = 0; i < header->qdcount; ++i) {
+        if (auto question = decode_question(reader); !question) {
+            return std::unexpected("question: " + question.error());
+        }
+    }
+    answer.records.reserve(header->ancount);
+    for (unsigned i = 0; i < header->ancount; ++i) {
+        auto name = decode_name(reader);
+        if (!name) {
+            return std::unexpected(std::move(name.error()));
+        }
+        auto type = reader.u16();
+        auto rrclass = reader.u16();
+        auto ttl = reader.u32();
+        auto rdlength = reader.u16();
+        if (!type || !rrclass || !ttl || !rdlength) {
+            return std::unexpected("resource record is truncated");
+        }
+        auto rdata = expand_rdata(reader, *type, *rdlength);
+        if (!rdata) {
+            return std::unexpected(std::move(rdata.error()));
+        }
+        answer.records.push_back(
+            ResourceRecord{std::move(*name), *ttl, OpaqueData{*type, *rrclass, std::move(*rdata)}});
+    }
+    return answer;
+}
 
 ParsedQuery parse_query(std::span<const std::uint8_t> packet) {
     ByteReader reader(packet);
