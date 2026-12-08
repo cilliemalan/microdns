@@ -179,6 +179,32 @@ TEST(Config, RejectsInvalidZones) {
     }
 }
 
+TEST(Config, UpstreamsDefaultToNone) {
+    EXPECT_TRUE(Config::from_env(env({}))->upstreams.empty());
+    auto empty = Config::from_env(env({{"MICRODNS_UPSTREAM", " "}}));
+    ASSERT_TRUE(empty.has_value()) << empty.error();
+    EXPECT_TRUE(empty->upstreams.empty());
+}
+
+TEST(Config, ParsesUpstreamsWithOptionalPorts) {
+    auto config = Config::from_env(env({{"MICRODNS_UPSTREAM",
+                                         "1.1.1.1, 1.1.1.1:5353 ,[2606:4700:4700::1111]:53,::1,[fd00::2]"}}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    std::vector<microdns::Upstream> expected{
+        {"1.1.1.1", 53}, {"1.1.1.1", 5353}, {"2606:4700:4700::1111", 53}, {"::1", 53}, {"fd00::2", 53}};
+    EXPECT_EQ(config->upstreams, expected);
+    EXPECT_EQ(config->upstreams[1].str(), "1.1.1.1:5353");
+    EXPECT_EQ(config->upstreams[2].str(), "[2606:4700:4700::1111]:53");
+}
+
+TEST(Config, RejectsInvalidUpstreams) {
+    for (const char* bad : {"1.1.1.1,", ",1.1.1.1", "1.1.1.1,,8.8.8.8", "dns.google", "1.1.1.1:0",
+                            "1.1.1.1:65536", "1.1.1.1:", "1.1.1.1:53x", "[::1", "[::1]53", "[1.1.1.1]:53",
+                            "[::1]:", "::1:53:x", "256.1.1.1", "1.1.1.1:-1", " , "}) {
+        expect_error({{"MICRODNS_UPSTREAM", bad}}, "MICRODNS_UPSTREAM");
+    }
+}
+
 TEST(Config, ReadsTheProcessEnvironment) {
     ::setenv("MICRODNS_HTTP_PORT", "1234", 1);
     auto config = Config::from_env();

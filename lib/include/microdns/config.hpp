@@ -13,6 +13,17 @@
 
 namespace microdns {
 
+// An upstream resolver from MICRODNS_UPSTREAM (v2 spec §6).
+struct Upstream {
+    std::string address; // An IPv4 or IPv6 literal, without brackets.
+    std::uint16_t port = 53;
+
+    // "address:port", with an IPv6 address in brackets.
+    std::string str() const;
+
+    bool operator==(const Upstream&) const = default;
+};
+
 // Process configuration, read from environment variables (spec §6).
 struct Config {
     // MICRODNS_DNS_PORT: DNS port for UDP and TCP; 0 picks an ephemeral port.
@@ -34,6 +45,9 @@ struct Config {
     // MICRODNS_ZONES: comma-separated config zones (v2 spec §4.2), without
     // repeats, in the order given. Unset or empty means none.
     std::vector<DomainName> zones;
+    // MICRODNS_UPSTREAM: upstream resolvers in the order they are tried.
+    // Unset or empty means none, which disables forwarding.
+    std::vector<Upstream> upstreams;
 
     static constexpr std::size_t default_query_log_size = 1000;
     static constexpr std::size_t max_query_log_size = 1'000'000;

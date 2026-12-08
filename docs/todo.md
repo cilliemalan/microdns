@@ -57,7 +57,7 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 7: Forwarding (§5, §6)
 
-- [ ] `MICRODNS_UPSTREAM` parsing (IPv4, IPv6, optional ports); startup log lists upstreams.
+- [x] `MICRODNS_UPSTREAM` parsing (IPv4, IPv6, optional ports); startup log lists upstreams.
 - [ ] Answer logic returns a decision: local answer, forward, or local CNAME chain then forward the target. No I/O.
 - [ ] Forwarder state machine, driven by events and a clock so it runs in unit tests against a fake upstream: random ID, per-query UDP socket, reply validation, 2-second timeout, next upstream, SERVFAIL when all fail.
 - [ ] TCP retry on a truncated upstream reply.

@@ -21,6 +21,7 @@ TEST(StartupLog, DefaultsReportAddressesAuthAndInMemoryDatabase) {
         "query log enabled",
         "query log api enabled (1000 entries)",
         "zones: none",
+        "upstreams: none",
     };
     EXPECT_EQ(lines, expected);
 }
@@ -31,7 +32,7 @@ TEST(StartupLog, ReportsRealPortsBracketedIpv6AndDatabasePath) {
     config.db_path = "/data/microdns.db";
     config.log_queries = false;
     auto lines = startup_log_lines(config, 40000, 40001);
-    ASSERT_EQ(lines.size(), 8u);
+    ASSERT_EQ(lines.size(), 9u);
     EXPECT_EQ(lines[1], "dns listening on [::]:40000 (udp, tcp)");
     EXPECT_EQ(lines[2], "http listening on [::]:40001");
     EXPECT_EQ(lines[4], "database /data/microdns.db");
@@ -42,7 +43,7 @@ TEST(StartupLog, ReportsQueryLogApiDisabled) {
     Config config;
     config.query_log_size = 0;
     auto lines = startup_log_lines(config, 53, 8080);
-    ASSERT_EQ(lines.size(), 8u);
+    ASSERT_EQ(lines.size(), 9u);
     EXPECT_EQ(lines[6], "query log api disabled");
 }
 
@@ -70,5 +71,12 @@ TEST(StartupLog, ListsZonesWithTheirSources) {
     std::vector<Zone> zones{{*DomainName::parse("internal"), ZoneSource::config},
                             {*DomainName::parse("test"), ZoneSource::api}};
     auto lines = startup_log_lines(config, 53, 8080, zones);
-    EXPECT_EQ(lines.back(), "zones: internal (config), test (api)");
+    EXPECT_EQ(lines[7], "zones: internal (config), test (api)");
+}
+
+TEST(StartupLog, ListsUpstreamsInOrder) {
+    Config config;
+    config.upstreams = {{"1.1.1.1", 53}, {"2606:4700:4700::1111", 5353}};
+    auto lines = startup_log_lines(config, 53, 8080);
+    EXPECT_EQ(lines.back(), "upstreams: 1.1.1.1:53, [2606:4700:4700::1111]:5353");
 }

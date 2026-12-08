@@ -26,6 +26,10 @@ std::vector<std::string> startup_log_lines(const Config& config, std::uint16_t d
         zone_list += std::format("{}{} ({})", zone_list.empty() ? "" : ", ", zone.name.str(),
                                  to_string(zone.source));
     }
+    std::string upstream_list;
+    for (const Upstream& upstream : config.upstreams) {
+        upstream_list += std::format("{}{}", upstream_list.empty() ? "" : ", ", upstream.str());
+    }
     return {
         std::format("microdns {}", version()),
         std::format("dns listening on {} (udp, tcp)", format_listen(config.bind_address, dns_port)),
@@ -37,6 +41,7 @@ std::vector<std::string> startup_log_lines(const Config& config, std::uint16_t d
             ? std::format("query log api enabled ({} entries)", config.query_log_size)
             : std::string("query log api disabled"),
         std::format("zones: {}", zone_list.empty() ? "none" : zone_list),
+        std::format("upstreams: {}", upstream_list.empty() ? "none" : upstream_list),
     };
 }
 
