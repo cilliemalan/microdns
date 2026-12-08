@@ -1,12 +1,13 @@
 #include "microdns/record_store.hpp"
 
+#include <cstdlib>
+#include <iostream>
 #include <utility>
 
 namespace microdns {
 
 RecordStore::RecordStore(RecordRepository repository)
-    : write_mutex_(std::make_unique<std::mutex>()),
-      repository_(std::move(repository)),
+    : repository_(std::move(repository)),
       index_(std::make_unique<RecordIndex>()) {}
 
 std::expected<RecordStore, std::string> RecordStore::open(const std::string& path) {
@@ -31,8 +32,6 @@ std::expected<RecordStore, std::string> RecordStore::load(RecordRepository repos
 
 std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const Record> records,
                                                                 std::size_t* stored) {
-    std::lock_guard write_lock(*write_mutex_);
-
     // Where each input record's result comes from: an existing record, or an
     // entry of `fresh` (the records to store).
     std::vector<std::optional<Record>> existing(records.size());
@@ -71,8 +70,12 @@ std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const 
             fresh[i].id = std::move((*ids)[i]);
         }
         if (!index_->insert(fresh)) {
-            return std::unexpected(
-                StoreError{StoreError::Kind::storage, "stored records have empty or repeated ids"});
+            // SQLite has committed records the index cannot hold, so the two
+            // disagree and no later answer could be trusted. Restarting
+            // rebuilds the index from SQLite.
+            std::cerr << "fatal: committed records have empty or repeated ids; "
+                         "the index no longer matches the database\n";
+            std::abort();
         }
     }
 
@@ -100,7 +103,6 @@ std::vector<Record> RecordStore::list(const RecordFilter& filter) const {
 }
 
 std::expected<bool, StoreError> RecordStore::remove(std::string_view id) {
-    std::lock_guard write_lock(*write_mutex_);
     auto removed = repository_.remove(id);
     if (!removed) {
         return std::unexpected(StoreError{StoreError::Kind::storage, std::move(removed.error())});
@@ -112,7 +114,6 @@ std::expected<bool, StoreError> RecordStore::remove(std::string_view id) {
 }
 
 std::expected<std::size_t, StoreError> RecordStore::remove_matching(const RecordFilter& filter) {
-    std::lock_guard write_lock(*write_mutex_);
     auto removed = repository_.remove_matching(filter);
     if (!removed) {
         return std::unexpected(StoreError{StoreError::Kind::storage, std::move(removed.error())});
@@ -122,7 +123,6 @@ std::expected<std::size_t, StoreError> RecordStore::remove_matching(const Record
 }
 
 std::expected<std::size_t, StoreError> RecordStore::remove_all() {
-    std::lock_guard write_lock(*write_mutex_);
     auto removed = repository_.remove_all();
     if (!removed) {
         return std::unexpected(StoreError{StoreError::Kind::storage, std::move(removed.error())});

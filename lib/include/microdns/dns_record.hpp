@@ -20,9 +20,9 @@ inline constexpr std::size_t max_character_string = 255;
 //   empty text becomes one empty character string.
 void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const RecordData& data);
 
-// Appends a whole resource record (RFC 1035 §4.1.3) in class IN: `owner`
+// Appends a whole resource record (RFC 1035 §4.1.3) in class IN: `name`
 // (compressed), type, class, TTL, RDLENGTH and RDATA.
-void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& owner,
+void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& name,
                             std::uint32_t ttl, const RecordData& data);
 
 } // namespace microdns

@@ -289,3 +289,17 @@ TEST(RecordStore, OpenReportsRepositoryErrors) {
     ASSERT_FALSE(result);
     EXPECT_FALSE(result.error().empty());
 }
+
+TEST(RecordStoreDeathTest, IndexInsertFailureAfterCommitAborts) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    TempDb db; // Outside the statement so the parent removes the file.
+    EXPECT_DEATH(
+        {
+            auto store = ok(RecordStore::open(db.path()));
+            ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+            // Make SQLite hand out id 1 again, which the index already holds.
+            db.exec("DELETE FROM records; UPDATE sqlite_sequence SET seq = 0 WHERE name = 'records'");
+            (void)store.add(std::vector{make("b.test", a("192.0.2.2"))});
+        },
+        "index no longer matches the database");
+}

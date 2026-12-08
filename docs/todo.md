@@ -17,8 +17,8 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] AA only on local NOERROR and NXDOMAIN answers.
 - [x] `POST /records` returns 200 when nothing was stored.
 - [x] Stdout log through a bounded queue and a writer thread; lines dropped when full; flushed on shutdown.
-- [ ] Remove the store's write mutex. Abort when an index insert fails after a commit.
-- [ ] Rename the `owner` parameter in `answer.cpp` so "owner" only means the record's **owner** label.
+- [x] Remove the store's write mutex. Abort when an index insert fails after a commit.
+- [x] Rename the `owner` parameter in `answer.cpp` so "owner" only means the record's **owner** label.
 
 ## Phase 3: Replace record set (§3.2)
 

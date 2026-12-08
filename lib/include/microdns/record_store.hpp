@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <expected>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,8 +34,11 @@ struct StoreError {
 // enforces the rules that depend on stored state: duplicates (spec §3.2) and
 // CNAME conflicts (spec §3.3).
 //
-// Thread safety: writes are serialised by an internal mutex. The DNS thread
-// reads through index(); the store's own reads are safe from any thread.
+// Thread safety: SQLite is only touched by one thread at a time (ADR 0001):
+// the starting thread until the servers run, then the HTTP thread. Writes are
+// therefore not serialised and must not be called concurrently. The DNS
+// thread reads through index(); the store's own reads are safe from any
+// thread.
 class RecordStore {
 public:
     // Opens the repository at `path` (":memory:" for an in-memory database)
@@ -56,7 +58,8 @@ public:
     // batch) is not stored again, and the existing record is returned in its
     // place, with its original TTL. Input ids are ignored. When `stored` is
     // given it receives the number of records newly stored (0 when every
-    // record was a duplicate).
+    // record was a duplicate). Aborts the process if the index rejects records
+    // SQLite has already committed.
     std::expected<std::vector<Record>, StoreError> add(std::span<const Record> records,
                                                        std::size_t* stored = nullptr);
 
@@ -81,7 +84,6 @@ public:
 private:
     explicit RecordStore(RecordRepository repository);
 
-    std::unique_ptr<std::mutex> write_mutex_;
     RecordRepository repository_;
     // Held by pointer: the index owns a mutex and must not move.
     std::unique_ptr<RecordIndex> index_;

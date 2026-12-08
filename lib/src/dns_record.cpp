@@ -47,9 +47,9 @@ void encode_rdata(ByteWriter& writer, NameCompressor& compressor, const RecordDa
     std::visit(RdataEncoder{writer, compressor}, data);
 }
 
-void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& owner,
+void encode_resource_record(ByteWriter& writer, NameCompressor& compressor, const WireName& name,
                             std::uint32_t ttl, const RecordData& data) {
-    compressor.encode(writer, owner);
+    compressor.encode(writer, name);
     writer.u16(type_code(record_type_of(data)));
     writer.u16(class_in);
     writer.u32(ttl);

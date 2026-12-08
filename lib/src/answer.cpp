@@ -60,8 +60,8 @@ Match lookup(const RecordIndex::Reader& index, const WireName& name) {
     return {Match::Kind::nxdomain, nullptr};
 }
 
-// Appends one record set named `owner`: equal data once, lowest TTL for all.
-void append_set(std::vector<ResourceRecord>& out, const WireName& owner, const RecordIndex::RecordSet& set) {
+// Appends one record set at `name`: equal data once, lowest TTL for all.
+void append_set(std::vector<ResourceRecord>& out, const WireName& name, const RecordIndex::RecordSet& set) {
     if (set.empty()) {
         return;
     }
@@ -74,7 +74,7 @@ void append_set(std::vector<ResourceRecord>& out, const WireName& owner, const R
         const bool seen = std::any_of(out.begin() + static_cast<std::ptrdiff_t>(start), out.end(),
                                       [&](const ResourceRecord& rr) { return rr.data == record->data; });
         if (!seen) {
-            out.push_back(ResourceRecord{owner, ttl, record->data});
+            out.push_back(ResourceRecord{name, ttl, record->data});
         }
     }
 }
