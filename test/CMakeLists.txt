@@ -22,6 +22,7 @@ add_executable(microdns_tests
     dns_question_test.cpp
     dns_record_test.cpp
     domain_name_test.cpp
+    forwarder_test.cpp
     log_queue_test.cpp
     query_handler_test.cpp
     query_log_test.cpp

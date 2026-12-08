@@ -9,6 +9,7 @@ add_library(microdns STATIC
     src/dns_record.cpp
     src/dns_server.cpp
     src/dns_socket.cpp
+    src/forwarder.cpp
     src/domain_name.cpp
     src/http_server.cpp
     src/log_queue.cpp

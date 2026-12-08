@@ -59,8 +59,8 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 - [x] `MICRODNS_UPSTREAM` parsing (IPv4, IPv6, optional ports); startup log lists upstreams.
 - [x] Answer logic returns a decision: local answer, forward, or local CNAME chain then forward the target. No I/O.
-- [ ] Forwarder state machine, driven by events and a clock so it runs in unit tests against a fake upstream: random ID, per-query UDP socket, reply validation, 2-second timeout, next upstream, SERVFAIL when all fail.
-- [ ] TCP retry on a truncated upstream reply.
+- [x] Forwarder state machine, driven by events and a clock so it runs in unit tests against a fake upstream: random ID, per-query UDP socket, reply validation, 2-second timeout, next upstream, SERVFAIL when all fail.
+- [ ] TCP retry on a truncated upstream reply. (The state machine already switches to TCP on a truncated UDP reply; what remains is the upstream TCP connection and framing in the DNS loop.)
 - [ ] Wire the forwarder into the DNS epoll loop for UDP and TCP clients; relay replies with the client's ID; truncate for the client's UDP limit.
 - [ ] 1024 in-flight limit.
 - [ ] CNAME completion: append upstream answers to the local chain, upstream RCODE, AA=0, SERVFAIL on failure.
