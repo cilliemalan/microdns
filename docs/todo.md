@@ -71,5 +71,5 @@ Work through the phases in order. Each step is small enough for one commit and i
 ## Phase 8: Shipping
 
 - [x] README: zones, forwarding, the query log API, new record types, new variables, and using microdns as a container's only resolver.
-- [ ] Manual smoke test against the container with a real upstream.
+- [x] Manual smoke test against the container with a real upstream. (2026-12-08, `MICRODNS_UPSTREAM=1.1.1.1,8.8.8.8`, `MICRODNS_ZONES=example.test`: local A with AA; zone NXDOMAIN with SOA, not forwarded; zone SOA; forwarded A/AAAA over UDP and TCP with RA=1 and AA=0; local CNAME completed upstream; truncated upstream TXT relayed with TC and retried by the client over TCP; an Alpine container using microdns as its only resolver via `--dns`; `GET /queries` and stdout `source=`; unreachable first upstream fails over after 2 s; all upstreams unreachable gives SERVFAIL. Found the binary still reported 1.0.0; project version bumped to 2.0.0.)
 - [ ] Release `v2.0.0` (done by the maintainer).
