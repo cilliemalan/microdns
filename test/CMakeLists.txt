@@ -25,6 +25,7 @@ add_executable(microdns_tests
     log_queue_test.cpp
     query_handler_test.cpp
     query_log_test.cpp
+    query_log_buffer_test.cpp
     record_index_test.cpp
     record_json_test.cpp
     record_repository_test.cpp

@@ -37,12 +37,12 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 5: Query log API (§7)
 
-- [ ] Bounded ring buffer of entries with sequence numbers, safe for one writer (DNS thread) and one reader (HTTP thread).
-- [ ] DNS thread records every answered query; `source` is `local` for now.
-- [ ] `MICRODNS_QUERY_LOG_SIZE`; `0` disables the buffer.
-- [ ] `GET /queries` with `name`, `type` and `after` filters; `DELETE /queries`; 404 when disabled.
-- [ ] Add `source=` to the stdout log line.
-- [ ] End-to-end test: query over DNS, then assert it through the API.
+- [x] Bounded ring buffer of entries with sequence numbers, safe for one writer (DNS thread) and one reader (HTTP thread).
+- [x] DNS thread records every answered query; `source` is `local` for now.
+- [x] `MICRODNS_QUERY_LOG_SIZE`; `0` disables the buffer.
+- [x] `GET /queries` with `name`, `type` and `after` filters; `DELETE /queries`; 404 when disabled.
+- [x] Add `source=` to the stdout log line.
+- [x] End-to-end test: query over DNS, then assert it through the API.
 
 ## Phase 6: Zones and SOA (§4, §5)
 

@@ -25,12 +25,17 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQu
 
 enum class Transport { udp, tcp };
 
+// Where an answer came from (spec §7): the local records, or an upstream
+// resolver (including a local CNAME chain completed upstream).
+enum class QuerySource { local, forwarded };
+
 // An encoded response plus what the query log needs to describe it (§4.5).
 struct HandledPacket {
     std::vector<std::uint8_t> message;
     std::optional<Question> question; // as received, when it was parsed
     Rcode rcode = Rcode::noerror;
     std::size_t answers = 0;          // answer records actually sent (0 if truncated)
+    QuerySource source = QuerySource::local;
 };
 
 // Like handle_packet, but also reports the question, RCODE and answer count.

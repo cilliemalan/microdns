@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -54,7 +55,7 @@ constexpr std::uint8_t REFUSED = 5;
 enum class Transport { udp, tcp };
 
 class EndToEndTest : public ServerFixture {
-protected:
+public:
     // Sends an API request, adding the bearer token when a key is in use.
     HttpResult api(std::string_view method, std::string_view target,
                    std::string_view body = {}) {
@@ -221,6 +222,87 @@ TEST_F(EndToEndTest, HealthzIsOpenWithoutAKey) {
     EXPECT_EQ(health->status, 200);
     EXPECT_EQ(json::parse(health->body), (json{{"status", "ok"}}));
 }
+
+// ---------------------------------------------------------------------------
+// Query log API end-to-end (spec §7)
+
+namespace {
+
+// GET /queries until it returns `count` entries: an entry is recorded just
+// after its reply is sent, so the client can get ahead of it.
+json await_queries(EndToEndTest& test, std::string_view target, std::size_t count);
+
+} // namespace
+
+TEST_F(EndToEndTest, QueryLogRecordsQueriesAnsweredOverDns) {
+    key_ = "s3cret";
+    start(key_);
+    add({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+
+    ASSERT_TRUE(query(Transport::udp, "API.test", A));
+    ASSERT_TRUE(query(Transport::tcp, "nope.test", TXT));
+
+    json entries = await_queries(*this, "/queries", 2);
+    ASSERT_EQ(entries.size(), 2u) << entries.dump();
+    EXPECT_EQ(entries[0]["seq"], 1);
+    EXPECT_EQ(entries[0]["proto"], "udp");
+    EXPECT_EQ(entries[0]["name"], "api.test");
+    EXPECT_EQ(entries[0]["type"], "A");
+    EXPECT_EQ(entries[0]["rcode"], "NOERROR");
+    EXPECT_EQ(entries[0]["answers"], 1);
+    EXPECT_EQ(entries[0]["source"], "local");
+    EXPECT_TRUE(entries[0]["client"].get<std::string>().starts_with("127.0.0.1:"));
+    EXPECT_TRUE(entries[0]["time"].get<std::string>().ends_with("Z"));
+    EXPECT_EQ(entries[1]["seq"], 2);
+    EXPECT_EQ(entries[1]["proto"], "tcp");
+    EXPECT_EQ(entries[1]["name"], "nope.test");
+    EXPECT_EQ(entries[1]["type"], "TXT");
+    EXPECT_EQ(entries[1]["rcode"], "NXDOMAIN");
+    EXPECT_EQ(entries[1]["answers"], 0);
+
+    auto filtered = json::parse(api("GET", "/queries?name=nope.test.&type=txt").body);
+    ASSERT_EQ(filtered.size(), 1u);
+    EXPECT_EQ(filtered[0]["seq"], 2);
+    EXPECT_EQ(json::parse(api("GET", "/queries?after=1").body).size(), 1u);
+
+    auto deleted = api("DELETE", "/queries");
+    EXPECT_EQ(deleted.status, 200);
+    EXPECT_EQ(json::parse(deleted.body), (json{{"deleted", 2}}));
+    EXPECT_EQ(json::parse(api("GET", "/queries").body), json::array());
+
+    ASSERT_TRUE(query(Transport::udp, "api.test", A));
+    entries = await_queries(*this, "/queries", 1);
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries[0]["seq"], 3);
+
+    // The key guards the endpoints.
+    auto anonymous = http_request(http_port(), "GET", "/queries");
+    ASSERT_TRUE(anonymous);
+    EXPECT_EQ(anonymous->status, 401);
+}
+
+TEST_F(EndToEndTest, QueryLogSizeZeroDisablesTheEndpoints) {
+    start(std::nullopt, std::nullopt, 0);
+    ASSERT_TRUE(query(Transport::udp, "api.test", A));
+    EXPECT_EQ(api("GET", "/queries").status, 404);
+    EXPECT_EQ(api("DELETE", "/queries").status, 404);
+}
+
+namespace {
+
+json await_queries(EndToEndTest& test, std::string_view target, std::size_t count) {
+    json entries = json::array();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        entries = json::parse(test.api("GET", target).body, nullptr, false);
+        if (entries.is_array() && entries.size() >= count) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return entries;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // DNS end-to-end over both transports

@@ -1,5 +1,6 @@
 #include "microdns/query_log.hpp"
 
+#include <charconv>
 #include <format>
 
 #include <arpa/inet.h>
@@ -37,6 +38,39 @@ std::string qtype_name(std::uint16_t type) {
     }
 }
 
+std::optional<std::uint16_t> qtype_from_name(std::string_view name) {
+    std::string upper(name);
+    for (char& c : upper) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+    }
+    if (upper.starts_with("TYPE") && upper.size() > 4) {
+        unsigned value = 0;
+        const char* first = upper.data() + 4;
+        const char* last = upper.data() + upper.size();
+        auto [ptr, ec] = std::from_chars(first, last, value);
+        if (ec != std::errc{} || ptr != last || value > 65535) {
+            return std::nullopt;
+        }
+        // Any code is accepted in this form, also one with a mnemonic.
+        return static_cast<std::uint16_t>(value);
+    }
+    if (auto type = parse_record_type(upper)) {
+        return type_code(*type);
+    }
+    for (const std::uint16_t code : {std::uint16_t{2}, std::uint16_t{6}, std::uint16_t{65}, qtype_any}) {
+        if (qtype_name(code) == upper) {
+            return code;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view source_name(QuerySource source) {
+    return source == QuerySource::forwarded ? "forwarded" : "local";
+}
+
 std::string format_endpoint(const sockaddr_storage& address) {
     char text[INET6_ADDRSTRLEN] = {};
     if (address.ss_family == AF_INET) {
@@ -65,9 +99,10 @@ std::string format_query_log(std::string_view client, Transport transport,
         name = handled.question->name.to_text();
         type = qtype_name(handled.question->type);
     }
-    return std::format("query client={} proto={} name={} type={} rcode={} answers={}", client,
+    return std::format("query client={} proto={} name={} type={} rcode={} answers={} source={}", client,
                        transport == Transport::udp ? "udp" : "tcp", name, type,
-                       rcode_name(handled.rcode), handled.answers);
+                       rcode_name(handled.rcode), handled.answers,
+                       source_name(handled.source));
 }
 
 } // namespace microdns

@@ -11,6 +11,7 @@
 #include "microdns/dns_server.hpp"
 #include "microdns/http_server.hpp"
 #include "microdns/log_queue.hpp"
+#include "microdns/query_log_buffer.hpp"
 #include "microdns/record_store.hpp"
 #include "microdns/startup_log.hpp"
 
@@ -52,6 +53,8 @@ private:
     Config config_;
     // Declared before the servers that use them, so they are destroyed last.
     std::unique_ptr<RecordStore> store_;
+    // Query log API buffer; null when MICRODNS_QUERY_LOG_SIZE is 0.
+    std::unique_ptr<QueryLogBuffer> queries_;
     std::unique_ptr<Api> api_;
     // Stdout query log queue; null when the query log is off.
     std::unique_ptr<LogQueue> log_;

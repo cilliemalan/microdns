@@ -28,6 +28,9 @@ std::vector<std::string> startup_log_lines(const Config& config, std::uint16_t d
         std::format("api auth {}", config.api_key ? "enabled" : "disabled"),
         std::format("database {}", config.db_path ? *config.db_path : "in-memory"),
         std::format("query log {}", config.log_queries ? "enabled" : "disabled"),
+        config.query_log_size > 0
+            ? std::format("query log api enabled ({} entries)", config.query_log_size)
+            : std::string("query log api disabled"),
     };
 }
 

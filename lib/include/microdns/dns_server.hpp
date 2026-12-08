@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "microdns/dns_socket.hpp"
+#include "microdns/query_log_buffer.hpp"
 #include "microdns/record_index.hpp"
 #include "microdns/unique_fd.hpp"
 
@@ -37,6 +38,9 @@ public:
         // Called on the DNS thread for every answered query; empty disables
         // the query log.
         LogSink log{};
+        // Receives an entry for every answered query (spec §7); null disables
+        // it. Must outlive the server.
+        QueryLogBuffer* query_log = nullptr;
         std::chrono::milliseconds tcp_idle_timeout{10'000};
         std::size_t max_tcp_connections = 256;
     };

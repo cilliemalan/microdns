@@ -37,6 +37,7 @@ TEST(Config, DefaultsWhenNothingIsSet) {
     EXPECT_FALSE(config->api_key.has_value());
     EXPECT_FALSE(config->db_path.has_value());
     EXPECT_TRUE(config->log_queries);
+    EXPECT_EQ(config->query_log_size, 1000u);
 }
 
 TEST(Config, ReadsEveryVariable) {
@@ -48,6 +49,7 @@ TEST(Config, ReadsEveryVariable) {
         {"MICRODNS_API_KEY", "secret"},
         {"MICRODNS_DB", "/data/microdns.db"},
         {"MICRODNS_LOG_QUERIES", "0"},
+        {"MICRODNS_QUERY_LOG_SIZE", "50"},
     }));
     ASSERT_TRUE(config.has_value()) << config.error();
     EXPECT_EQ(config->dns_port, 5353);
@@ -57,6 +59,7 @@ TEST(Config, ReadsEveryVariable) {
     EXPECT_EQ(config->api_key, "secret");
     EXPECT_EQ(config->db_path, "/data/microdns.db");
     EXPECT_FALSE(config->log_queries);
+    EXPECT_EQ(config->query_log_size, 50u);
 }
 
 TEST(Config, AcceptsPortBounds) {
@@ -131,6 +134,20 @@ TEST(Config, ParsesLogQueries) {
 
     for (const char* bad : {"", "yes", "true", "2", "00"}) {
         expect_error({{"MICRODNS_LOG_QUERIES", bad}}, "MICRODNS_LOG_QUERIES");
+    }
+}
+
+TEST(Config, ParsesQueryLogSize) {
+    auto off = Config::from_env(env({{"MICRODNS_QUERY_LOG_SIZE", "0"}}));
+    ASSERT_TRUE(off.has_value()) << off.error();
+    EXPECT_EQ(off->query_log_size, 0u);
+
+    auto max = Config::from_env(env({{"MICRODNS_QUERY_LOG_SIZE", "1000000"}}));
+    ASSERT_TRUE(max.has_value()) << max.error();
+    EXPECT_EQ(max->query_log_size, 1'000'000u);
+
+    for (const char* bad : {"", "-1", "1000001", "10k", " 5", "1.5"}) {
+        expect_error({{"MICRODNS_QUERY_LOG_SIZE", bad}}, "MICRODNS_QUERY_LOG_SIZE");
     }
 }
 

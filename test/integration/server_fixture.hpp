@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,12 +13,13 @@
 namespace microdns::test {
 
 // Starts a whole Server in-process on 127.0.0.1 with ephemeral ports, an
-// in-memory database (unless db_path is set) and the query log off; stops it
+// in-memory database (unless db_path is set) and the stdout query log off; stops it
 // on teardown.
 class ServerFixture : public ::testing::Test {
 protected:
     void start(std::optional<std::string> api_key = std::nullopt,
-               std::optional<std::string> db_path = std::nullopt) {
+               std::optional<std::string> db_path = std::nullopt,
+               std::size_t query_log_size = Config::default_query_log_size) {
         Config config;
         config.bind_address = "127.0.0.1";
         config.dns_port = 0;
@@ -25,6 +27,7 @@ protected:
         config.api_key = std::move(api_key);
         config.db_path = std::move(db_path);
         config.log_queries = false;
+        config.query_log_size = query_log_size;
         auto server = Server::start(config);
         ASSERT_TRUE(server.has_value()) << server.error();
         server_ = std::move(*server);

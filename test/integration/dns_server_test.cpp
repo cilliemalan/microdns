@@ -245,9 +245,9 @@ TEST_F(DnsServerTest, LogsEveryAnsweredQuery) {
     const auto lines = log.snapshot();
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_TRUE(lines[0].starts_with("query client=127.0.0.1:")) << lines[0];
-    EXPECT_TRUE(lines[0].ends_with(" proto=udp name=api.test type=A rcode=NOERROR answers=1"))
+    EXPECT_TRUE(lines[0].ends_with(" proto=udp name=api.test type=A rcode=NOERROR answers=1 source=local"))
         << lines[0];
-    EXPECT_TRUE(lines[1].ends_with(" proto=tcp name=nope.test type=TXT rcode=NXDOMAIN answers=0"))
+    EXPECT_TRUE(lines[1].ends_with(" proto=tcp name=nope.test type=TXT rcode=NXDOMAIN answers=0 source=local"))
         << lines[1];
 }
 

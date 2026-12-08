@@ -14,6 +14,7 @@ add_library(microdns STATIC
     src/log_queue.cpp
     src/query_handler.cpp
     src/query_log.cpp
+    src/query_log_buffer.cpp
     src/record.cpp
     src/record_index.cpp
     src/record_json.cpp

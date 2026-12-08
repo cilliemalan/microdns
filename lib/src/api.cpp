@@ -1,8 +1,10 @@
 #include "microdns/api.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 
+#include "microdns/query_log.hpp"
 #include "microdns/record_json.hpp"
 #include "microdns/record_type.hpp"
 
@@ -145,7 +147,70 @@ std::expected<RecordsQuery, std::string> parse_records_query(std::string_view qu
     return result;
 }
 
+std::expected<QueryLogFilter, std::string> parse_queries_query(std::string_view query) {
+    auto params = parse_query_string(query);
+    if (!params) {
+        return std::unexpected(std::string("malformed query string"));
+    }
+    QueryLogFilter filter;
+    for (const auto& [key, value] : *params) {
+        auto duplicate = [&] { return std::unexpected(std::format("query parameter '{}' given more than once", key)); };
+        if (key == "name") {
+            if (filter.name) {
+                return duplicate();
+            }
+            filter.name = normalise_query_name(value);
+            if (!filter.name) {
+                return std::unexpected(std::string("invalid name filter: empty name"));
+            }
+        } else if (key == "type") {
+            if (filter.type) {
+                return duplicate();
+            }
+            filter.type = qtype_from_name(value);
+            if (!filter.type) {
+                return std::unexpected(std::format("invalid type filter: unknown type '{}'", value));
+            }
+        } else if (key == "after") {
+            if (filter.after) {
+                return duplicate();
+            }
+            std::uint64_t after = 0;
+            const char* first = value.data();
+            const char* last = first + value.size();
+            auto [ptr, ec] = std::from_chars(first, last, after);
+            if (value.empty() || ec != std::errc{} || ptr != last) {
+                return std::unexpected(
+                    std::format("invalid after filter '{}': expected a sequence number", value));
+            }
+            filter.after = after;
+        } else {
+            return std::unexpected(std::format("unknown query parameter '{}'", key));
+        }
+    }
+    return filter;
+}
+
 } // namespace
+
+json query_log_entry_to_json(const QueryLogEntry& entry) {
+    json result{
+        {"seq", entry.seq},
+        {"time", format_utc_millis(entry.time)},
+        {"client", entry.client},
+        {"proto", entry.transport == Transport::udp ? "udp" : "tcp"},
+    };
+    if (entry.name) {
+        result["name"] = *entry.name;
+    }
+    if (entry.type) {
+        result["type"] = qtype_name(*entry.type);
+    }
+    result["rcode"] = rcode_name(entry.rcode);
+    result["answers"] = entry.answers;
+    result["source"] = source_name(entry.source);
+    return result;
+}
 
 std::optional<std::string_view> ApiRequest::header(std::string_view name) const {
     return find_header(headers, name);
@@ -188,8 +253,9 @@ std::optional<std::vector<std::pair<std::string, std::string>>> parse_query_stri
     return params;
 }
 
-Api::Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running)
-    : store_(&store), dns_running_(std::move(dns_running)) {
+Api::Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running,
+         QueryLogBuffer* query_log)
+    : store_(&store), dns_running_(std::move(dns_running)), query_log_(query_log) {
     if (api_key && !api_key->empty()) {
         api_key_ = std::move(api_key);
     }
@@ -237,6 +303,19 @@ ApiResponse Api::handle(const ApiRequest& request) const {
         auto response = error(401, "missing or invalid API key");
         response.headers.emplace_back("WWW-Authenticate", "Bearer");
         return response;
+    }
+
+    if (path == "/queries") {
+        if (!query_log_) {
+            return error(404, "query log disabled");
+        }
+        if (method == "GET") {
+            return get_queries(request);
+        }
+        if (method == "DELETE") {
+            return json_response(200, json{{"deleted", query_log_->clear()}});
+        }
+        return error(405, "method not allowed");
     }
 
     constexpr std::string_view records_prefix = "/records/";
@@ -414,6 +493,18 @@ ApiResponse Api::delete_record(std::string_view id) const {
         return error(404, "record not found");
     }
     return ApiResponse{.status = 204, .headers = {}, .body = std::nullopt};
+}
+
+ApiResponse Api::get_queries(const ApiRequest& request) const {
+    auto filter = parse_queries_query(request.query);
+    if (!filter) {
+        return error(400, filter.error());
+    }
+    json result = json::array();
+    for (const auto& entry : query_log_->list(*filter)) {
+        result.push_back(query_log_entry_to_json(entry));
+    }
+    return json_response(200, std::move(result));
 }
 
 } // namespace microdns

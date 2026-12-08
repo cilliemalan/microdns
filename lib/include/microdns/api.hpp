@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "microdns/query_log_buffer.hpp"
 #include "microdns/record_store.hpp"
 
 namespace microdns {
@@ -39,7 +40,7 @@ struct ApiResponse {
     std::string body_text() const;
 };
 
-// The HTTP API (spec §5) over a RecordStore. Transport adapters turn their
+// The HTTP API (spec §5, §7) over a RecordStore and the query log. Transport adapters turn their
 // requests into ApiRequests and write the ApiResponse back.
 //
 // Thread safety: handle() is as thread-safe as the store.
@@ -53,8 +54,10 @@ public:
     using HealthCheck = std::function<bool()>;
 
     // With no key (or an empty key), every endpoint is open. With no health
-    // check, /healthz always reports ok.
-    Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running = {});
+    // check, /healthz always reports ok. With no query log, /queries is 404.
+    // `query_log` must outlive the Api.
+    Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running = {},
+        QueryLogBuffer* query_log = nullptr);
 
     ApiResponse handle(const ApiRequest& request) const;
 
@@ -69,11 +72,17 @@ private:
     ApiResponse delete_records(const ApiRequest& request) const;
     ApiResponse get_record(std::string_view id) const;
     ApiResponse delete_record(std::string_view id) const;
+    ApiResponse get_queries(const ApiRequest& request) const;
 
     RecordStore* store_;
     std::optional<std::string> api_key_;
     HealthCheck dns_running_;
+    QueryLogBuffer* query_log_;
 };
+
+// The JSON form of a query log entry (spec §7); "name" and "type" are
+// omitted when the question could not be parsed.
+nlohmann::json query_log_entry_to_json(const QueryLogEntry& entry);
 
 // Compares two strings in time that depends only on their lengths, not on
 // where they differ.

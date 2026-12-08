@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -25,6 +26,11 @@ struct Config {
     std::optional<std::string> db_path;
     // MICRODNS_LOG_QUERIES: "0" disables the query log, "1" enables it.
     bool log_queries = true;
+    // MICRODNS_QUERY_LOG_SIZE: entries kept by the query log API; 0 disables it.
+    std::size_t query_log_size = default_query_log_size;
+
+    static constexpr std::size_t default_query_log_size = 1000;
+    static constexpr std::size_t max_query_log_size = 1'000'000;
 
     // The address the HTTP API listens on.
     const std::string& http_bind() const { return http_bind_address ? *http_bind_address : bind_address; }

@@ -108,14 +108,19 @@ public:
 
 private:
     void log(const sockaddr_storage& client, Transport transport, const HandledPacket& handled) {
-        if (options_.log) {
-            options_.log(format_query_log(format_endpoint(client), transport, handled));
+        if (options_.log || options_.query_log) {
+            log(format_endpoint(client), transport, handled);
         }
     }
 
+    // Writes the stdout line and records the query log API entry.
     void log(const std::string& client, Transport transport, const HandledPacket& handled) {
         if (options_.log) {
             options_.log(format_query_log(client, transport, handled));
+        }
+        if (options_.query_log) {
+            options_.query_log->record(
+                make_query_log_entry(std::chrono::system_clock::now(), client, transport, handled));
         }
     }
 

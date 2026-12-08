@@ -65,14 +65,14 @@ TEST(QueryLog, FormatsTheSpecExample) {
     handled.answers = 1;
     EXPECT_EQ(format_query_log("172.17.0.3:41234", Transport::udp, handled),
               "query client=172.17.0.3:41234 proto=udp name=api.test type=A rcode=NOERROR "
-              "answers=1");
+              "answers=1 source=local");
 }
 
 TEST(QueryLog, FormatsTcpAndMissingQuestion) {
     HandledPacket handled;
     handled.rcode = Rcode::formerr;
     EXPECT_EQ(format_query_log("[::1]:5000", Transport::tcp, handled),
-              "query client=[::1]:5000 proto=tcp name=- type=- rcode=FORMERR answers=0");
+              "query client=[::1]:5000 proto=tcp name=- type=- rcode=FORMERR answers=0 source=local");
 }
 
 TEST(QueryLog, FormatsUnknownTypes) {
@@ -80,5 +80,34 @@ TEST(QueryLog, FormatsUnknownTypes) {
     handled.question = Question{WireName{{"x", "test"}}, 99, class_in};
     handled.rcode = Rcode::nxdomain;
     EXPECT_EQ(format_query_log("1.2.3.4:5", Transport::udp, handled),
-              "query client=1.2.3.4:5 proto=udp name=x.test type=TYPE99 rcode=NXDOMAIN answers=0");
+              "query client=1.2.3.4:5 proto=udp name=x.test type=TYPE99 rcode=NXDOMAIN answers=0 source=local");
+}
+
+TEST(QueryLog, FormatsForwardedSource) {
+    HandledPacket handled;
+    handled.question = Question{WireName{{"example", "com"}}, 28, class_in};
+    handled.answers = 2;
+    handled.source = QuerySource::forwarded;
+    EXPECT_EQ(format_query_log("1.2.3.4:5", Transport::udp, handled),
+              "query client=1.2.3.4:5 proto=udp name=example.com type=AAAA rcode=NOERROR "
+              "answers=2 source=forwarded");
+}
+
+TEST(QueryLog, ParsesTypeNames) {
+    EXPECT_EQ(qtype_from_name("A"), 1);
+    EXPECT_EQ(qtype_from_name("aaaa"), 28);
+    EXPECT_EQ(qtype_from_name("Srv"), 33);
+    EXPECT_EQ(qtype_from_name("NS"), 2);
+    EXPECT_EQ(qtype_from_name("SOA"), 6);
+    EXPECT_EQ(qtype_from_name("HTTPS"), 65);
+    EXPECT_EQ(qtype_from_name("any"), 255);
+    EXPECT_EQ(qtype_from_name("TYPE99"), 99);
+    EXPECT_EQ(qtype_from_name("type65"), 65);
+    EXPECT_EQ(qtype_from_name("TYPE0"), 0);
+    EXPECT_EQ(qtype_from_name("TYPE65535"), 65535);
+    EXPECT_EQ(qtype_from_name("TYPE65536"), std::nullopt);
+    EXPECT_EQ(qtype_from_name("TYPE"), std::nullopt);
+    EXPECT_EQ(qtype_from_name("TYPEx"), std::nullopt);
+    EXPECT_EQ(qtype_from_name("BOGUS"), std::nullopt);
+    EXPECT_EQ(qtype_from_name(""), std::nullopt);
 }

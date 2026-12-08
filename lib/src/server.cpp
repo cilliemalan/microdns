@@ -24,13 +24,18 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
             log->push(std::string(line));
         };
     }
+    if (config.query_log_size > 0) {
+        server->queries_ = std::make_unique<QueryLogBuffer>(config.query_log_size);
+        dns_options.query_log = server->queries_.get();
+    }
     auto dns = DnsServer::start(server->store_->index(), std::move(dns_options));
     if (!dns) {
         return std::unexpected(std::format("cannot start DNS server: {}", dns.error()));
     }
     server->dns_ = std::move(*dns);
     server->api_ = std::make_unique<Api>(*server->store_, config.api_key,
-                                         [dns = server->dns_.get()] { return dns->running(); });
+                                         [dns = server->dns_.get()] { return dns->running(); },
+                                         server->queries_.get());
 
     auto http = HttpServer::start(*server->api_, config.http_bind(), config.http_port);
     if (!http) {

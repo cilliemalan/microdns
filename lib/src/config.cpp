@@ -77,6 +77,18 @@ std::expected<Config, std::string> Config::from_env(const Getter& get) {
                 std::format("MICRODNS_LOG_QUERIES: invalid value '{}' (expected 0 or 1)", *value));
         }
     }
+    if (auto value = get("MICRODNS_QUERY_LOG_SIZE")) {
+        std::size_t size = 0;
+        const char* first = value->data();
+        const char* last = first + value->size();
+        auto [ptr, ec] = std::from_chars(first, last, size);
+        if (value->empty() || ec != std::errc{} || ptr != last || size > max_query_log_size) {
+            return std::unexpected(std::format(
+                "MICRODNS_QUERY_LOG_SIZE: invalid size '{}' (expected an integer from 0 to {})",
+                *value, max_query_log_size));
+        }
+        config.query_log_size = size;
+    }
     return config;
 }
 

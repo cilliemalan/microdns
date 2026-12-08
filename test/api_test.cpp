@@ -455,3 +455,141 @@ TEST_F(ApiTest, PutCnameConflictGets409) {
     EXPECT_FALSE(error_of(r).empty());
     EXPECT_EQ(store_.list().size(), 1u);
 }
+
+// --- /queries ---
+
+namespace {
+
+class ApiQueriesTest : public ::testing::Test {
+protected:
+    ApiQueriesTest()
+        : store_(std::move(*RecordStore::open(":memory:"))), log_(10),
+          api_(store_, std::string("key"), {}, &log_) {}
+
+    ApiResponse call(std::string method, std::string target, bool auth = true) {
+        auto r = req(std::move(method), std::move(target));
+        if (auth) {
+            r.headers.emplace_back("Authorization", "Bearer key");
+        }
+        return api_.handle(r);
+    }
+
+    void add(std::string name, std::uint16_t type, Rcode rcode = Rcode::noerror,
+             std::size_t answers = 0) {
+        QueryLogEntry e;
+        e.time = std::chrono::sys_days{std::chrono::December / 8 / 2026} + std::chrono::hours(10) +
+                 std::chrono::minutes(15) + std::chrono::milliseconds(30'123);
+        e.client = "172.17.0.3:41234";
+        e.name = std::move(name);
+        e.type = type;
+        e.rcode = rcode;
+        e.answers = answers;
+        log_.record(std::move(e));
+    }
+
+    std::vector<std::uint64_t> seqs(const ApiResponse& r) {
+        std::vector<std::uint64_t> result;
+        EXPECT_EQ(r.status, 200) << r.body_text();
+        for (const auto& e : r.body.value_or(json::array())) {
+            result.push_back(e.at("seq").get<std::uint64_t>());
+        }
+        return result;
+    }
+
+    RecordStore store_;
+    QueryLogBuffer log_;
+    Api api_;
+};
+
+} // namespace
+
+TEST_F(ApiQueriesTest, ListsEntriesInTheSpecShape) {
+    add("api.test", 1, Rcode::noerror, 1);
+    auto r = call("GET", "/queries");
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    EXPECT_EQ(r.header("Content-Type"), "application/json");
+    EXPECT_EQ(r.body, json::parse(R"([{
+        "seq": 1,
+        "time": "2026-12-08T10:15:30.123Z",
+        "client": "172.17.0.3:41234",
+        "proto": "udp",
+        "name": "api.test",
+        "type": "A",
+        "rcode": "NOERROR",
+        "answers": 1,
+        "source": "local"
+    }])"));
+}
+
+TEST_F(ApiQueriesTest, OmitsNameAndTypeWithoutAQuestion) {
+    QueryLogEntry e;
+    e.client = "[::1]:5000";
+    e.transport = Transport::tcp;
+    e.rcode = Rcode::formerr;
+    log_.record(e);
+    auto r = call("GET", "/queries");
+    ASSERT_EQ(r.status, 200);
+    ASSERT_EQ(r.body->size(), 1u);
+    const auto& entry = (*r.body)[0];
+    EXPECT_FALSE(entry.contains("name"));
+    EXPECT_FALSE(entry.contains("type"));
+    EXPECT_EQ(entry["proto"], "tcp");
+    EXPECT_EQ(entry["rcode"], "FORMERR");
+}
+
+TEST_F(ApiQueriesTest, Filters) {
+    add("api.test", 1);   // 1
+    add("api.test", 28);  // 2
+    add("other.test", 1); // 3
+    add("api.test", 65);  // 4
+    add("api.test", 99);  // 5
+    using V = std::vector<std::uint64_t>;
+    EXPECT_EQ(seqs(call("GET", "/queries?name=API.Test.")), (V{1, 2, 4, 5}));
+    EXPECT_EQ(seqs(call("GET", "/queries?type=a")), (V{1, 3}));
+    EXPECT_EQ(seqs(call("GET", "/queries?type=AAAA&name=api.test")), (V{2}));
+    EXPECT_EQ(seqs(call("GET", "/queries?type=HTTPS")), (V{4}));
+    EXPECT_EQ(seqs(call("GET", "/queries?type=TYPE65")), (V{4}));
+    EXPECT_EQ(seqs(call("GET", "/queries?type=TYPE99")), (V{5}));
+    EXPECT_EQ(seqs(call("GET", "/queries?after=3")), (V{4, 5}));
+    EXPECT_EQ(seqs(call("GET", "/queries?after=0&type=A")), (V{1, 3}));
+    EXPECT_EQ(seqs(call("GET", "/queries?after=5")), (V{}));
+}
+
+TEST_F(ApiQueriesTest, BadFiltersGet400) {
+    for (const char* target :
+         {"/queries?type=BOGUS", "/queries?after=x", "/queries?after=-1", "/queries?after=",
+          "/queries?name=", "/queries?owner=x", "/queries?name=a&name=b", "/queries?%zz"}) {
+        auto r = call("GET", target);
+        EXPECT_EQ(r.status, 400) << target;
+        EXPECT_FALSE(error_of(r).empty()) << target;
+    }
+}
+
+TEST_F(ApiQueriesTest, DeleteEmptiesTheLogAndSequenceContinues) {
+    add("a.test", 1);
+    add("b.test", 1);
+    auto r = call("DELETE", "/queries");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, (json{{"deleted", 2}}));
+    EXPECT_EQ(seqs(call("GET", "/queries")), (std::vector<std::uint64_t>{}));
+    add("c.test", 1);
+    EXPECT_EQ(seqs(call("GET", "/queries")), (std::vector<std::uint64_t>{3}));
+}
+
+TEST_F(ApiQueriesTest, NeedsTheApiKey) {
+    EXPECT_EQ(call("GET", "/queries", false).status, 401);
+    EXPECT_EQ(call("DELETE", "/queries", false).status, 401);
+}
+
+TEST_F(ApiQueriesTest, OtherMethodsGet405) {
+    EXPECT_EQ(call("POST", "/queries").status, 405);
+    EXPECT_EQ(call("PUT", "/queries").status, 405);
+    EXPECT_EQ(call("GET", "/queries/1").status, 404);
+}
+
+TEST(ApiQueries, Get404WhenTheLogIsDisabled) {
+    auto store = std::move(*RecordStore::open(":memory:"));
+    Api api(store, std::nullopt);
+    EXPECT_EQ(api.handle(req("GET", "/queries")).status, 404);
+    EXPECT_EQ(api.handle(req("DELETE", "/queries")).status, 404);
+}
