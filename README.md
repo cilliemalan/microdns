@@ -9,6 +9,7 @@ runs in a `FROM scratch` container image.
 |---------|--------------------------------------------------|
 | `lib/`  | `libmicrodns`, the core library (`lib/include/microdns/` for public headers) |
 | `src/`  | `microdns`, the server executable                |
+| `client/` | The web UI: TypeScript, Vite and ui-sdk, embedded in the executable |
 | `test/` | `microdns_tests`, GoogleTest unit tests          |
 | `test/integration/` | `microdns_integration_tests`, end-to-end tests against an in-process server |
 
@@ -16,8 +17,10 @@ All binaries are written to the root of the build directory.
 
 ## Building on the host
 
-Requires CMake 3.30+, Ninja and a C++23 compiler (GCC 13+ or Clang 18+).
-Host builds link dynamically against your system libc.
+Requires CMake 3.30+, Ninja, a C++23 compiler (GCC 13+ or Clang 18+), Node.js
+24+ and pnpm (the version is pinned in `client/package.json`; `corepack enable`
+provides it). The build runs pnpm to build the web UI and embeds it in the
+executable. Host builds link dynamically against your system libc.
 
 ```sh
 cmake --preset debug
@@ -35,6 +38,7 @@ Use the `release` preset for an optimised build in `build/release`.
 |-------------------|---------|-----------------------------------------|
 | `MICRODNS_STATIC` | `OFF`   | Link executables fully statically       |
 | `MICRODNS_WERROR` | `OFF`   | Treat compiler warnings as errors       |
+| `MICRODNS_CLIENT_DIST` | empty | Embed this prebuilt web UI directory instead of running pnpm |
 
 ## Container image
 
@@ -69,10 +73,10 @@ prints an error and exits with status 2.
 | Variable | Default | Meaning |
 |---|---|---|
 | `MICRODNS_DNS_PORT` | `53` | DNS port, UDP and TCP. `0` picks an ephemeral port. |
-| `MICRODNS_HTTP_PORT` | `8080` | HTTP API port. `0` picks an ephemeral port. |
+| `MICRODNS_HTTP_PORT` | `8080` | HTTP API and web UI port. `0` picks an ephemeral port. |
 | `MICRODNS_BIND` | `0.0.0.0` | Listen address for both servers. `::` listens dual-stack. |
 | `MICRODNS_HTTP_BIND` | value of `MICRODNS_BIND` | Listen address for the HTTP API only, e.g. `127.0.0.1` to keep the API off the network. |
-| `MICRODNS_API_KEY` | unset | Requires `Authorization: Bearer <key>` on the API (except `/healthz`). Empty counts as unset. |
+| `MICRODNS_API_KEY` | unset | Requires `Authorization: Bearer <key>` on the API (except `/healthz` and the web UI's files). Empty counts as unset. |
 | `MICRODNS_DB` | unset | SQLite database path. Unset keeps records in memory only. |
 | `MICRODNS_LOG_QUERIES` | `1` | `0` disables the per-query stdout log line. |
 | `MICRODNS_QUERY_LOG_SIZE` | `1000` | Entries kept in memory for `GET /queries` (up to 1000000). `0` disables the query log API. |
@@ -95,6 +99,21 @@ docker run -d --name microdns \
 
 A bind mount keeps the ownership of the host directory, so it must be writable
 by uid 65534 (for example `sudo chown 65534:65534 ./data`).
+
+## Web UI
+
+The web UI is served on the HTTP port, at `http://<host>:8080/`. When
+`MICRODNS_API_KEY` is set, the page asks for the key and keeps it in the
+browser tab's session storage; the page itself loads without it.
+
+To work on it, run microdns, then start Vite's dev server, which forwards API
+calls to `http://localhost:8080` (set `MICRODNS_API` to change that):
+
+```sh
+cd client
+pnpm install
+pnpm dev
+```
 
 ## API
 

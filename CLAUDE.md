@@ -16,6 +16,18 @@ cmake --preset debug && cmake --build --preset debug
   - `microdns_integration_tests`: end-to-end tests that start a server in-process and talk to it over sockets. New files go in `test/integration/` and are added to this target.
 - Binaries land in the root of the build directory (`build/<preset>/`).
 - Verify the shipping build with `docker build -t microdns .`: it compiles on Alpine, links statically against musl, and runs both test executables.
+- The build needs Node.js and pnpm: CMake runs `pnpm install --frozen-lockfile` and `pnpm build` in `client/` (see `cmake/ClientAssets.cmake`).
+
+## Client
+
+The web UI in `client/` is vanilla TypeScript on Vite, using ui-sdk web components (`@ui-sdk/web`, `@ui-sdk/core`).
+
+- Before using ui-sdk, follow the ui-sdk skill if it's installed, and read `client/node_modules/@ui-sdk/web/docs/llms.txt`. To build a new component, also search `client/node_modules/@ui-sdk/web/docs/core.md` by heading, and read `rendering.md` next to it.
+- Use pnpm, never npm or yarn. `cd client && pnpm build` type-checks (`tsc`) and bundles; `pnpm dev` serves it with hot reload and proxies the API paths to `http://localhost:8080` (override with `MICRODNS_API`).
+- The bundle is embedded in the `microdns` executable, not in `libmicrodns`: `cmake/EmbedFiles.cmake` turns the built files into a `StaticFile` table (`src/client_assets.hpp`), and `Api` serves it without the API key. Tests inject a fake table, so they never depend on the client build.
+- Vite puts content-hashed files under `/assets/`, which the server caches as immutable; everything else is `no-cache`. A new API path must not start with `/assets/` or match a file in `client/public/`.
+- Routing inside the page uses the URL hash (`#/records`), so the server needs no catch-all route.
+- The Docker build compiles the client in a `node:24-alpine` stage and passes its `dist` in through `-DMICRODNS_CLIENT_DIST`.
 
 ## Toolchain constraints
 
