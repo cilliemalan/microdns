@@ -80,7 +80,36 @@ CREATE TABLE records (
     data TEXT NOT NULL
 );
 CREATE UNIQUE INDEX records_unique ON records (ifnull(owner, ''), name, type, data);
+CREATE TABLE zones (
+    name TEXT PRIMARY KEY NOT NULL
+) WITHOUT ROWID;
 )sql";
+
+// Upgrades a version 1 database (records only) to version 2.
+constexpr const char* upgrade_v1_to_v2_sql = R"sql(
+CREATE TABLE zones (
+    name TEXT PRIMARY KEY NOT NULL
+) WITHOUT ROWID;
+)sql";
+
+// Runs `sql` and sets user_version to the current schema version in one
+// transaction.
+std::expected<void, std::string> migrate(sqlite3* db, const char* sql) {
+    if (auto r = exec(db, "BEGIN IMMEDIATE"); !r) {
+        return r;
+    }
+    auto done = exec(db, sql);
+    if (done) {
+        done = exec(db, std::format("PRAGMA user_version = {}", RecordRepository::schema_version).c_str());
+    }
+    if (done) {
+        done = exec(db, "COMMIT");
+    }
+    if (!done) {
+        sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    }
+    return done;
+}
 
 std::expected<void, std::string> init_schema(sqlite3* db) {
     auto version = query_int(db, "PRAGMA user_version");
@@ -89,6 +118,9 @@ std::expected<void, std::string> init_schema(sqlite3* db) {
     }
     if (*version == RecordRepository::schema_version) {
         return {};
+    }
+    if (*version == 1) {
+        return migrate(db, upgrade_v1_to_v2_sql);
     }
     if (*version != 0) {
         return std::unexpected(std::format("unsupported database schema version {} (expected {})",
@@ -101,21 +133,7 @@ std::expected<void, std::string> init_schema(sqlite3* db) {
     if (*objects != 0) {
         return std::unexpected("not a microdns database: it has no schema version but contains tables");
     }
-
-    if (auto r = exec(db, "BEGIN"); !r) {
-        return r;
-    }
-    auto created = exec(db, create_schema_sql);
-    if (created) {
-        created = exec(db, std::format("PRAGMA user_version = {}", RecordRepository::schema_version).c_str());
-    }
-    if (created) {
-        created = exec(db, "COMMIT");
-    }
-    if (!created) {
-        sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
-    }
-    return created;
+    return migrate(db, create_schema_sql);
 }
 
 // Parses a decimal id as the database stores it; nullopt for anything else.
@@ -476,6 +494,51 @@ std::expected<std::vector<Record>, std::string> RecordRepository::load_all() con
         return std::unexpected(db_error(db_, "cannot load records"));
     }
     return records;
+}
+
+std::expected<bool, std::string> RecordRepository::add_zone(const DomainName& name) {
+    Statement stmt(db_, "INSERT OR IGNORE INTO zones (name) VALUES (?)");
+    if (!stmt.ok()) {
+        return std::unexpected(db_error(db_, "cannot add zone"));
+    }
+    stmt.bind(1, name.str());
+    if (stmt.step() != SQLITE_DONE) {
+        return std::unexpected(db_error(db_, "cannot add zone"));
+    }
+    return sqlite3_changes(db_) > 0;
+}
+
+std::expected<bool, std::string> RecordRepository::remove_zone(const DomainName& name) {
+    Statement stmt(db_, "DELETE FROM zones WHERE name = ?");
+    if (!stmt.ok()) {
+        return std::unexpected(db_error(db_, "cannot delete zone"));
+    }
+    stmt.bind(1, name.str());
+    if (stmt.step() != SQLITE_DONE) {
+        return std::unexpected(db_error(db_, "cannot delete zone"));
+    }
+    return sqlite3_changes(db_) > 0;
+}
+
+std::expected<std::vector<DomainName>, std::string> RecordRepository::load_zones() const {
+    Statement stmt(db_, "SELECT name FROM zones ORDER BY name");
+    if (!stmt.ok()) {
+        return std::unexpected(db_error(db_, "cannot load zones"));
+    }
+    std::vector<DomainName> zones;
+    int rc;
+    while ((rc = stmt.step()) == SQLITE_ROW) {
+        auto name = DomainName::parse(stmt.column_text(0), DomainName::Wildcard::forbidden);
+        if (!name) {
+            return std::unexpected(
+                std::format("invalid stored zone '{}': {}", stmt.column_text(0), name.error()));
+        }
+        zones.push_back(std::move(*name));
+    }
+    if (rc != SQLITE_DONE) {
+        return std::unexpected(db_error(db_, "cannot load zones"));
+    }
+    return zones;
 }
 
 } // namespace microdns

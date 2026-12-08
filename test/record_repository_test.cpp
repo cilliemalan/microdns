@@ -296,7 +296,7 @@ TEST(RecordRepository, FileDatabaseUsesWalAndSetsUserVersion) {
     TempDb db;
     { auto repo = ok(RecordRepository::open(db.path())); }
     EXPECT_EQ(db.query_text("PRAGMA journal_mode"), "wal");
-    EXPECT_EQ(db.query_text("PRAGMA user_version"), "1");
+    EXPECT_EQ(db.query_text("PRAGMA user_version"), "2");
 }
 
 TEST(RecordRepository, FileDatabaseKeepsRecordsAndIdsAcrossReopen) {
@@ -317,10 +317,108 @@ TEST(RecordRepository, FileDatabaseKeepsRecordsAndIdsAcrossReopen) {
 
 TEST(RecordRepository, RefusesUnknownSchemaVersion) {
     TempDb db;
-    db.exec("PRAGMA user_version = 2");
+    db.exec("PRAGMA user_version = 3");
     auto repo = RecordRepository::open(db.path());
     ASSERT_FALSE(repo);
-    EXPECT_NE(repo.error().find("version 2"), std::string::npos) << repo.error();
+    EXPECT_NE(repo.error().find("version 3"), std::string::npos) << repo.error();
+}
+
+// The exact schema microdns v1 created, with user_version 1.
+constexpr const char* v1_schema_sql = R"sql(
+CREATE TABLE records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    ttl INTEGER NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE UNIQUE INDEX records_unique ON records (ifnull(owner, ''), name, type, data);
+PRAGMA user_version = 1;
+)sql";
+
+TEST(RecordRepository, UpgradesVersion1DatabaseInPlace) {
+    TempDb db;
+    db.exec(v1_schema_sql);
+    db.exec("INSERT INTO records (owner, name, type, ttl, data) VALUES "
+            "('alice', 'a.test', 'A', 5, '192.0.2.1'), (NULL, 'b.test', 'TXT', 0, 'hello')");
+    db.exec("DELETE FROM records WHERE name = 'b.test'"); // id 2 must stay retired
+
+    {
+        auto repo = ok(RecordRepository::open(db.path()));
+        auto loaded = ok(repo.load_all());
+        ASSERT_EQ(loaded.size(), 1u);
+        EXPECT_EQ(loaded[0].id, "1");
+        EXPECT_EQ(loaded[0].name.str(), "a.test");
+        EXPECT_EQ(loaded[0].owner->str(), "alice");
+        EXPECT_EQ(loaded[0].ttl, 5u);
+        EXPECT_TRUE(ok(repo.load_zones()).empty());
+        EXPECT_TRUE(ok(repo.add_zone(ok(DomainName::parse("test")))));
+        EXPECT_EQ(ok(repo.insert(std::vector{make("c.test", a("192.0.2.3"))})), std::vector<std::string>{"3"});
+    }
+    EXPECT_EQ(db.query_text("PRAGMA user_version"), "2");
+
+    auto repo = ok(RecordRepository::open(db.path()));
+    auto zones = ok(repo.load_zones());
+    ASSERT_EQ(zones.size(), 1u);
+    EXPECT_EQ(zones[0].str(), "test");
+    EXPECT_EQ(ok(repo.load_all()).size(), 2u);
+}
+
+TEST(RecordRepository, FailedUpgradeLeavesVersion1Untouched) {
+    TempDb db;
+    db.exec(v1_schema_sql);
+    db.exec("CREATE TABLE zones (x INTEGER)"); // makes the upgrade's CREATE TABLE fail
+    EXPECT_FALSE(RecordRepository::open(db.path()));
+    EXPECT_EQ(db.query_text("PRAGMA user_version"), "1");
+}
+
+TEST(RecordRepository, AddZoneReportsWhetherItWasNew) {
+    auto repo = memory();
+    auto zone = ok(DomainName::parse("test"));
+    EXPECT_TRUE(ok(repo.add_zone(zone)));
+    EXPECT_FALSE(ok(repo.add_zone(zone)));
+    EXPECT_EQ(ok(repo.load_zones()).size(), 1u);
+}
+
+TEST(RecordRepository, LoadZonesIsOrderedByName) {
+    auto repo = memory();
+    for (const char* name : {"internal", "b.test", "a.test"}) {
+        ok(repo.add_zone(ok(DomainName::parse(name))));
+    }
+    auto zones = ok(repo.load_zones());
+    ASSERT_EQ(zones.size(), 3u);
+    EXPECT_EQ(zones[0].str(), "a.test");
+    EXPECT_EQ(zones[1].str(), "b.test");
+    EXPECT_EQ(zones[2].str(), "internal");
+}
+
+TEST(RecordRepository, RemoveZoneLeavesRecords) {
+    auto repo = memory();
+    auto zone = ok(DomainName::parse("test"));
+    ok(repo.add_zone(zone));
+    ok(repo.insert(std::vector{make("test", a("192.0.2.1")), make("a.test", a("192.0.2.2"))}));
+    EXPECT_TRUE(ok(repo.remove_zone(zone)));
+    EXPECT_FALSE(ok(repo.remove_zone(zone)));
+    EXPECT_TRUE(ok(repo.load_zones()).empty());
+    EXPECT_EQ(ok(repo.load_all()).size(), 2u);
+}
+
+TEST(RecordRepository, ZonesPersistAcrossReopen) {
+    TempDb db;
+    { ok(ok(RecordRepository::open(db.path())).add_zone(ok(DomainName::parse("internal")))); }
+    auto repo = ok(RecordRepository::open(db.path()));
+    auto zones = ok(repo.load_zones());
+    ASSERT_EQ(zones.size(), 1u);
+    EXPECT_EQ(zones[0].str(), "internal");
+}
+
+TEST(RecordRepository, LoadZonesReportsCorruptRows) {
+    TempDb db;
+    { ok(RecordRepository::open(db.path())); }
+    db.exec("INSERT INTO zones (name) VALUES ('bad name!')");
+    auto repo = ok(RecordRepository::open(db.path()));
+    EXPECT_FALSE(repo.load_zones());
 }
 
 TEST(RecordRepository, RefusesUnversionedDatabaseWithTables) {

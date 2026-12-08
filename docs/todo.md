@@ -46,7 +46,7 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 6: Zones and SOA (§4, §5)
 
-- [ ] Schema version 2 with a zones table; in-place upgrade from version 1, tested with a v1 database file.
+- [x] Schema version 2 with a zones table; in-place upgrade from version 1, tested with a v1 database file.
 - [ ] Zone set shared with the DNS thread: API zones plus config zones, with an enclosing-zone lookup.
 - [ ] `MICRODNS_ZONES` parsing and validation; startup log lists zones.
 - [ ] API: `PUT /zones/{name}`, `GET /zones`, `DELETE /zones/{name}` (409 for config zones).
