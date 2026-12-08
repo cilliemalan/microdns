@@ -7,6 +7,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include "microdns/domain_name.hpp"
 
 namespace microdns {
 
@@ -28,6 +31,9 @@ struct Config {
     bool log_queries = true;
     // MICRODNS_QUERY_LOG_SIZE: entries kept by the query log API; 0 disables it.
     std::size_t query_log_size = default_query_log_size;
+    // MICRODNS_ZONES: comma-separated config zones (v2 spec §4.2), without
+    // repeats, in the order given. Unset or empty means none.
+    std::vector<DomainName> zones;
 
     static constexpr std::size_t default_query_log_size = 1000;
     static constexpr std::size_t max_query_log_size = 1'000'000;

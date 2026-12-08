@@ -9,24 +9,41 @@ namespace microdns {
 
 RecordStore::RecordStore(RecordRepository repository)
     : repository_(std::move(repository)),
-      index_(std::make_unique<RecordIndex>()) {}
+      index_(std::make_unique<RecordIndex>()),
+      zones_(std::make_unique<ZoneSet>()) {}
 
-std::expected<RecordStore, std::string> RecordStore::open(const std::string& path) {
+std::expected<RecordStore, std::string> RecordStore::open(const std::string& path,
+                                                          std::span<const DomainName> config_zones) {
     auto repository = RecordRepository::open(path);
     if (!repository) {
         return std::unexpected(std::move(repository.error()));
     }
-    return load(std::move(*repository));
+    return load(std::move(*repository), config_zones);
 }
 
-std::expected<RecordStore, std::string> RecordStore::load(RecordRepository repository) {
+std::expected<RecordStore, std::string> RecordStore::load(RecordRepository repository,
+                                                          std::span<const DomainName> config_zones) {
     auto records = repository.load_all();
     if (!records) {
         return std::unexpected(std::move(records.error()));
     }
+    auto api_zones = repository.load_zones();
+    if (!api_zones) {
+        return std::unexpected(std::move(api_zones.error()));
+    }
     RecordStore store(std::move(repository));
     if (!store.index_->insert(std::move(*records))) {
         return std::unexpected(std::string("stored records have empty or repeated ids"));
+    }
+    // Config zones first, so a name that is both stays a config zone.
+    for (const DomainName& zone : config_zones) {
+        if (zone.is_wildcard()) {
+            return std::unexpected(std::format("zone {} is a wildcard name", zone.str()));
+        }
+        store.zones_->add(zone, ZoneSource::config);
+    }
+    for (const DomainName& zone : *api_zones) {
+        store.zones_->add(zone, ZoneSource::api);
     }
     return store;
 }
@@ -172,6 +189,40 @@ std::expected<std::size_t, StoreError> RecordStore::remove_all() {
     }
     index_->remove_all();
     return *removed;
+}
+
+std::expected<RecordStore::AddedZone, StoreError> RecordStore::add_zone(const DomainName& name) {
+    if (name.is_wildcard()) {
+        return std::unexpected(
+            StoreError{StoreError::Kind::invalid, std::format("zone {} is a wildcard name", name.str())});
+    }
+    if (auto source = zones_->find(name)) {
+        return AddedZone{Zone{name, *source}, false};
+    }
+    auto added = repository_.add_zone(name);
+    if (!added) {
+        return std::unexpected(StoreError{StoreError::Kind::storage, std::move(added.error())});
+    }
+    zones_->add(name, ZoneSource::api);
+    return AddedZone{Zone{name, ZoneSource::api}, true};
+}
+
+std::expected<bool, StoreError> RecordStore::remove_zone(const DomainName& name) {
+    auto source = zones_->find(name);
+    if (!source) {
+        return false;
+    }
+    if (*source == ZoneSource::config) {
+        return std::unexpected(StoreError{
+            StoreError::Kind::conflict,
+            std::format("zone {} comes from MICRODNS_ZONES and cannot be deleted", name.str())});
+    }
+    auto removed = repository_.remove_zone(name);
+    if (!removed) {
+        return std::unexpected(StoreError{StoreError::Kind::storage, std::move(removed.error())});
+    }
+    zones_->remove(name);
+    return true;
 }
 
 } // namespace microdns

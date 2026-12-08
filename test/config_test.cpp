@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "microdns/config.hpp"
 
@@ -148,6 +149,33 @@ TEST(Config, ParsesQueryLogSize) {
 
     for (const char* bad : {"", "-1", "1000001", "10k", " 5", "1.5"}) {
         expect_error({{"MICRODNS_QUERY_LOG_SIZE", bad}}, "MICRODNS_QUERY_LOG_SIZE");
+    }
+}
+
+std::vector<std::string> zone_names(const Config& config) {
+    std::vector<std::string> names;
+    for (const auto& zone : config.zones) {
+        names.push_back(zone.str());
+    }
+    return names;
+}
+
+TEST(Config, ZonesDefaultToNone) {
+    EXPECT_TRUE(Config::from_env(env({}))->zones.empty());
+    auto empty = Config::from_env(env({{"MICRODNS_ZONES", ""}}));
+    ASSERT_TRUE(empty.has_value()) << empty.error();
+    EXPECT_TRUE(empty->zones.empty());
+}
+
+TEST(Config, ParsesZones) {
+    auto config = Config::from_env(env({{"MICRODNS_ZONES", "Test, internal. ,lab.test,test"}}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(zone_names(*config), (std::vector<std::string>{"test", "internal", "lab.test"}));
+}
+
+TEST(Config, RejectsInvalidZones) {
+    for (const char* bad : {"test,", ",test", "test,,internal", "*.test", ".", "bad zone", "a..b", " , "}) {
+        expect_error({{"MICRODNS_ZONES", bad}}, "MICRODNS_ZONES");
     }
 }
 

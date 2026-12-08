@@ -26,6 +26,7 @@ add_library(microdns STATIC
     src/version.cpp
     src/wire_bytes.cpp
     src/wire_name.cpp
+    src/zone_set.cpp
 )
 
 target_include_directories(microdns PUBLIC include)

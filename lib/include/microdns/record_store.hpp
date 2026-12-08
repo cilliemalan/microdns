@@ -12,6 +12,7 @@
 #include "microdns/record.hpp"
 #include "microdns/record_index.hpp"
 #include "microdns/record_repository.hpp"
+#include "microdns/zone_set.hpp"
 
 namespace microdns {
 
@@ -42,12 +43,16 @@ struct StoreError {
 // thread.
 class RecordStore {
 public:
-    // Opens the repository at `path` (":memory:" for an in-memory database)
-    // and loads every stored record into the index.
-    static std::expected<RecordStore, std::string> open(const std::string& path);
+    // Opens the repository at `path` (":memory:" for an in-memory database),
+    // loads every stored record into the index, and builds the zone set from
+    // `config_zones` and the stored API zones. A stored API zone that is also
+    // a config zone counts as a config zone.
+    static std::expected<RecordStore, std::string> open(const std::string& path,
+                                                        std::span<const DomainName> config_zones = {});
 
-    // Takes over an open repository and loads its records into the index.
-    static std::expected<RecordStore, std::string> load(RecordRepository repository);
+    // Takes over an open repository and loads it as open() does.
+    static std::expected<RecordStore, std::string> load(RecordRepository repository,
+                                                        std::span<const DomainName> config_zones = {});
 
     RecordStore(RecordStore&&) noexcept = default;
     RecordStore& operator=(RecordStore&&) = delete;
@@ -89,8 +94,28 @@ public:
     // Deletes every record and returns how many there were.
     std::expected<std::size_t, StoreError> remove_all();
 
+    // What add_zone() found or stored.
+    struct AddedZone {
+        Zone zone;
+        bool created = false;
+    };
+
+    // Registers an API zone (v2 spec §4.3), committing it to SQLite before
+    // the zone set. A name that already is a zone (API or config) is
+    // returned as it is with `created` false. Fails with `invalid` for a
+    // wildcard name.
+    std::expected<AddedZone, StoreError> add_zone(const DomainName& name);
+
+    // Deletes an API zone; its records stay. Returns false if the name is not
+    // a zone, and fails with `conflict` for a config zone.
+    std::expected<bool, StoreError> remove_zone(const DomainName& name);
+
     // The index the DNS thread answers from.
     const RecordIndex& index() const { return *index_; }
+
+    // The zone set, API and config zones together, shared with the DNS
+    // thread.
+    const ZoneSet& zones() const { return *zones_; }
 
 private:
     explicit RecordStore(RecordRepository repository);
@@ -98,6 +123,8 @@ private:
     RecordRepository repository_;
     // Held by pointer: the index owns a mutex and must not move.
     std::unique_ptr<RecordIndex> index_;
+    // Held by pointer for the same reason.
+    std::unique_ptr<ZoneSet> zones_;
 };
 
 } // namespace microdns

@@ -389,6 +389,95 @@ TEST(RecordStore, OpenReportsRepositoryErrors) {
     EXPECT_FALSE(result.error().empty());
 }
 
+TEST(RecordStore, StartsWithTheConfigZones) {
+    std::vector config_zones{dn("internal"), dn("test")};
+    auto store = ok(RecordStore::open(":memory:", config_zones));
+    std::vector<Zone> expected{{dn("internal"), ZoneSource::config}, {dn("test"), ZoneSource::config}};
+    EXPECT_EQ(store.zones().list(), expected);
+}
+
+TEST(RecordStore, AddZoneStoresAnApiZone) {
+    auto store = memory();
+    auto added = ok(store.add_zone(dn("test")));
+    EXPECT_TRUE(added.created);
+    EXPECT_EQ(added.zone, (Zone{dn("test"), ZoneSource::api}));
+    EXPECT_EQ(store.zones().enclosing(dn("a.test")), dn("test"));
+
+    auto again = ok(store.add_zone(dn("test")));
+    EXPECT_FALSE(again.created);
+    EXPECT_EQ(again.zone, (Zone{dn("test"), ZoneSource::api}));
+}
+
+TEST(RecordStore, AddZoneReturnsAnExistingConfigZone) {
+    std::vector config_zones{dn("test")};
+    auto store = ok(RecordStore::open(":memory:", config_zones));
+    auto added = ok(store.add_zone(dn("test")));
+    EXPECT_FALSE(added.created);
+    EXPECT_EQ(added.zone.source, ZoneSource::config);
+}
+
+TEST(RecordStore, AddZoneRejectsWildcards) {
+    auto store = memory();
+    auto result = store.add_zone(dn("*.test"));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::invalid);
+    EXPECT_TRUE(store.zones().empty());
+}
+
+TEST(RecordStore, RemoveZoneLeavesRecords) {
+    auto store = memory();
+    ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+    ok(store.add_zone(dn("test")));
+    EXPECT_TRUE(ok(store.remove_zone(dn("test"))));
+    EXPECT_FALSE(ok(store.remove_zone(dn("test"))));
+    EXPECT_TRUE(store.zones().empty());
+    EXPECT_EQ(store.list().size(), 1u);
+}
+
+TEST(RecordStore, ConfigZonesCannotBeRemoved) {
+    std::vector config_zones{dn("test")};
+    auto store = ok(RecordStore::open(":memory:", config_zones));
+    auto result = store.remove_zone(dn("test"));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::conflict);
+    EXPECT_EQ(store.zones().find(dn("test")), ZoneSource::config);
+}
+
+TEST(RecordStore, ApiZonesSurviveReopenAndConfigWinsOverlaps) {
+    TempDb db;
+    {
+        auto store = ok(RecordStore::open(db.path()));
+        ok(store.add_zone(dn("test")));
+        ok(store.add_zone(dn("lab")));
+    }
+    std::vector config_zones{dn("test")};
+    auto store = ok(RecordStore::open(db.path(), config_zones));
+    std::vector<Zone> expected{{dn("lab"), ZoneSource::api}, {dn("test"), ZoneSource::config}};
+    EXPECT_EQ(store.zones().list(), expected);
+
+    // Without the config zone the stored API zone is back.
+    auto reopened = ok(RecordStore::open(db.path()));
+    EXPECT_EQ(reopened.zones().find(dn("test")), ZoneSource::api);
+}
+
+TEST(RecordStore, FailedZoneCommitLeavesZonesUntouched) {
+    TempDb db;
+    auto store = ok(RecordStore::open(db.path()));
+    ok(store.add_zone(dn("lab")));
+    db.exec("CREATE TRIGGER fail_insert BEFORE INSERT ON zones BEGIN SELECT RAISE(ABORT, 'injected'); END");
+    db.exec("CREATE TRIGGER fail_delete BEFORE DELETE ON zones BEGIN SELECT RAISE(ABORT, 'injected'); END");
+
+    auto added = store.add_zone(dn("test"));
+    ASSERT_FALSE(added);
+    EXPECT_EQ(added.error().kind, StoreError::Kind::storage);
+    EXPECT_FALSE(store.zones().find(dn("test")));
+
+    auto removed = store.remove_zone(dn("lab"));
+    ASSERT_FALSE(removed);
+    EXPECT_EQ(removed.error().kind, StoreError::Kind::storage);
+    EXPECT_EQ(store.zones().find(dn("lab")), ZoneSource::api);
+}
+
 TEST(RecordStoreDeathTest, IndexInsertFailureAfterCommitAborts) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     TempDb db; // Outside the statement so the parent removes the file.

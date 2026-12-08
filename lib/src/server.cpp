@@ -11,7 +11,7 @@ Server::Server(Config config, RecordStore store)
     : config_(std::move(config)), store_(std::make_unique<RecordStore>(std::move(store))) {}
 
 std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& config) {
-    auto store = RecordStore::open(config.db_path.value_or(":memory:"));
+    auto store = RecordStore::open(config.db_path.value_or(":memory:"), config.zones);
     if (!store) {
         return std::unexpected(std::move(store.error()));
     }
@@ -48,7 +48,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
 Server::~Server() { stop(); }
 
 std::vector<std::string> Server::startup_log() const {
-    return startup_log_lines(config_, dns_port(), http_port());
+    return startup_log_lines(config_, dns_port(), http_port(), store_->zones().list());
 }
 
 void Server::stop() {

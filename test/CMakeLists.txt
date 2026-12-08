@@ -36,6 +36,7 @@ add_executable(microdns_tests
     version_test.cpp
     wire_bytes_test.cpp
     wire_name_test.cpp
+    zone_set_test.cpp
 )
 target_link_libraries(microdns_tests PRIVATE microdns microdns_warnings GTest::gtest_main)
 

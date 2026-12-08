@@ -170,3 +170,15 @@ TEST(ServerStartup, HttpBindAddressIsSeparateFromDnsBindAddress) {
     EXPECT_TRUE(udp_exchange(dns_port, query, "127.0.0.2"));
     EXPECT_FALSE(udp_exchange(dns_port, query, "127.0.0.1", std::chrono::milliseconds(200)));
 }
+
+TEST(ServerStartup, StartupLogListsConfigZones) {
+    Config config;
+    config.bind_address = "127.0.0.1";
+    config.dns_port = 0;
+    config.http_port = 0;
+    config.log_queries = false;
+    config.zones = {*DomainName::parse("test"), *DomainName::parse("internal")};
+    auto server = Server::start(config);
+    ASSERT_TRUE(server.has_value()) << server.error();
+    EXPECT_EQ((*server)->startup_log().back(), "zones: internal (config), test (config)");
+}
