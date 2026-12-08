@@ -70,6 +70,6 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 8: Shipping
 
-- [ ] README: zones, forwarding, the query log API, new record types, new variables, and using microdns as a container's only resolver.
+- [x] README: zones, forwarding, the query log API, new record types, new variables, and using microdns as a container's only resolver.
 - [ ] Manual smoke test against the container with a real upstream.
 - [ ] Release `v2.0.0` (done by the maintainer).
