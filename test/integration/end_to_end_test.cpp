@@ -592,6 +592,38 @@ TEST_F(EndToEndTest, RecordsSurviveARestart) {
     std::filesystem::remove_all(dir);
 }
 
+TEST_F(EndToEndTest, ZonesThroughTheApiSurviveARestart) {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("microdns-e2e-zones-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto db = (dir / "microdns.db").string();
+
+    start(std::nullopt, db, Config::default_query_log_size, {*DomainName::parse("internal")});
+    auto created = api("PUT", "/zones/Example.TEST");
+    EXPECT_EQ(created.status, 201) << created.body;
+    EXPECT_EQ(json::parse(created.body), (json{{"name", "example.test"}, {"source", "api"}}));
+    EXPECT_EQ(api("PUT", "/zones/example.test").status, 200);
+    EXPECT_EQ(api("PUT", "/zones/*.test").status, 400);
+    EXPECT_EQ(api("DELETE", "/zones/internal").status, 409);
+    EXPECT_EQ(api("DELETE", "/zones/missing.test").status, 404);
+    stop();
+
+    start(std::nullopt, db, Config::default_query_log_size, {*DomainName::parse("internal")});
+    auto listed = api("GET", "/zones");
+    EXPECT_EQ(listed.status, 200);
+    EXPECT_EQ(json::parse(listed.body), (json{{{"name", "example.test"}, {"source", "api"}},
+                                              {{"name", "internal"}, {"source", "config"}}}));
+    EXPECT_EQ(api("DELETE", "/zones/example.test").status, 204);
+    stop();
+
+    start(std::nullopt, db);
+    EXPECT_EQ(json::parse(api("GET", "/zones").body), json::array());
+    stop();
+
+    std::filesystem::remove_all(dir);
+}
+
 // ---------------------------------------------------------------------------
 // Error responses
 

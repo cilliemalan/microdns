@@ -49,7 +49,7 @@ Work through the phases in order. Each step is small enough for one commit and i
 - [x] Schema version 2 with a zones table; in-place upgrade from version 1, tested with a v1 database file.
 - [x] Zone set shared with the DNS thread: API zones plus config zones, with an enclosing-zone lookup.
 - [x] `MICRODNS_ZONES` parsing and validation; startup log lists zones.
-- [ ] API: `PUT /zones/{name}`, `GET /zones`, `DELETE /zones/{name}` (409 for config zones).
+- [x] API: `PUT /zones/{name}`, `GET /zones`, `DELETE /zones/{name}` (409 for config zones).
 - [ ] `Response` gains an authority section; encoding and truncation handle it.
 - [ ] Synthesized SOA: in negative answers inside a zone, and as the answer to SOA and ANY queries at a zone's own name.
 - [ ] Answer logic: a zone's own name always exists; the wildcard closest-encloser search honours it.

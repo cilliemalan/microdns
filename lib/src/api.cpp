@@ -212,6 +212,10 @@ json query_log_entry_to_json(const QueryLogEntry& entry) {
     return result;
 }
 
+json zone_to_json(const Zone& zone) {
+    return json{{"name", zone.name.str()}, {"source", to_string(zone.source)}};
+}
+
 std::optional<std::string_view> ApiRequest::header(std::string_view name) const {
     return find_header(headers, name);
 }
@@ -314,6 +318,27 @@ ApiResponse Api::handle(const ApiRequest& request) const {
         }
         if (method == "DELETE") {
             return json_response(200, json{{"deleted", query_log_->clear()}});
+        }
+        return error(405, "method not allowed");
+    }
+
+    constexpr std::string_view zones_prefix = "/zones/";
+    if (path == "/zones") {
+        if (method != "GET") {
+            return error(405, "method not allowed");
+        }
+        return get_zones();
+    }
+    if (path.starts_with(zones_prefix)) {
+        const std::string_view name = path.substr(zones_prefix.size());
+        if (name.empty() || name.find('/') != std::string_view::npos) {
+            return error(404, "not found");
+        }
+        if (method == "PUT") {
+            return put_zone(name);
+        }
+        if (method == "DELETE") {
+            return delete_zone(name);
         }
         return error(405, "method not allowed");
     }
@@ -505,6 +530,62 @@ ApiResponse Api::get_queries(const ApiRequest& request) const {
         result.push_back(query_log_entry_to_json(entry));
     }
     return json_response(200, std::move(result));
+}
+
+namespace {
+
+// A zone name from a /zones/{name} path: percent-decoded, not the root and
+// not a wildcard (v2 spec §4.1).
+std::expected<DomainName, std::string> parse_zone_name(std::string_view text) {
+    auto decoded = percent_decode(text);
+    if (!decoded) {
+        return std::unexpected(std::string("malformed percent-escape in zone name"));
+    }
+    if (*decoded == ".") {
+        return std::unexpected(std::string("the root cannot be a zone"));
+    }
+    auto name = DomainName::parse(*decoded, DomainName::Wildcard::forbidden);
+    if (!name) {
+        return std::unexpected(std::format("invalid zone name: {}", name.error()));
+    }
+    return name;
+}
+
+} // namespace
+
+ApiResponse Api::get_zones() const {
+    json result = json::array();
+    for (const auto& zone : store_->zones().list()) {
+        result.push_back(zone_to_json(zone));
+    }
+    return json_response(200, std::move(result));
+}
+
+ApiResponse Api::put_zone(std::string_view text) const {
+    auto name = parse_zone_name(text);
+    if (!name) {
+        return error(400, name.error());
+    }
+    auto added = store_->add_zone(*name);
+    if (!added) {
+        return store_error(added.error());
+    }
+    return json_response(added->created ? 201 : 200, zone_to_json(added->zone));
+}
+
+ApiResponse Api::delete_zone(std::string_view text) const {
+    auto name = parse_zone_name(text);
+    if (!name) {
+        return error(400, name.error());
+    }
+    auto removed = store_->remove_zone(*name);
+    if (!removed) {
+        return store_error(removed.error());
+    }
+    if (!*removed) {
+        return error(404, "zone not found");
+    }
+    return ApiResponse{.status = 204, .headers = {}, .body = std::nullopt};
 }
 
 } // namespace microdns

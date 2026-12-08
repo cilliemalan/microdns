@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "microdns/config.hpp"
 #include "microdns/server.hpp"
@@ -19,7 +20,8 @@ class ServerFixture : public ::testing::Test {
 protected:
     void start(std::optional<std::string> api_key = std::nullopt,
                std::optional<std::string> db_path = std::nullopt,
-               std::size_t query_log_size = Config::default_query_log_size) {
+               std::size_t query_log_size = Config::default_query_log_size,
+               std::vector<DomainName> zones = {}) {
         Config config;
         config.bind_address = "127.0.0.1";
         config.dns_port = 0;
@@ -28,6 +30,7 @@ protected:
         config.db_path = std::move(db_path);
         config.log_queries = false;
         config.query_log_size = query_log_size;
+        config.zones = std::move(zones);
         auto server = Server::start(config);
         ASSERT_TRUE(server.has_value()) << server.error();
         server_ = std::move(*server);

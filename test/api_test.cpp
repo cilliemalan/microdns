@@ -593,3 +593,98 @@ TEST(ApiQueries, Get404WhenTheLogIsDisabled) {
     EXPECT_EQ(api.handle(req("GET", "/queries")).status, 404);
     EXPECT_EQ(api.handle(req("DELETE", "/queries")).status, 404);
 }
+
+// --- zones (v2 spec §4.3) ---
+
+TEST_F(ApiTest, PutZoneCreatesThenReportsExisting) {
+    auto created = call("PUT", "/zones/Example.TEST.");
+    EXPECT_EQ(created.status, 201) << created.body_text();
+    EXPECT_EQ(created.body, (json{{"name", "example.test"}, {"source", "api"}}));
+    EXPECT_EQ(created.header("Content-Type"), "application/json");
+
+    auto again = call("PUT", "/zones/example.test");
+    EXPECT_EQ(again.status, 200);
+    EXPECT_EQ(again.body, (json{{"name", "example.test"}, {"source", "api"}}));
+    EXPECT_EQ(store_.zones().find(*DomainName::parse("example.test")), ZoneSource::api);
+}
+
+TEST_F(ApiTest, PutZoneIgnoresTheBody) {
+    EXPECT_EQ(call("PUT", "/zones/a.test", "not json").status, 201);
+}
+
+TEST_F(ApiTest, PutZoneRejectsInvalidNames) {
+    EXPECT_EQ(call("PUT", "/zones/*.test").status, 400);
+    EXPECT_EQ(call("PUT", "/zones/.").status, 400);
+    EXPECT_EQ(call("PUT", "/zones/a..test").status, 400);
+    EXPECT_EQ(call("PUT", "/zones/bad%zz").status, 400);
+    EXPECT_FALSE(error_of(call("PUT", "/zones/bad%20name.test")).empty());
+    EXPECT_TRUE(store_.zones().empty());
+}
+
+TEST_F(ApiTest, PutZoneAcceptsPercentEscapes) {
+    auto r = call("PUT", "/zones/my%2Dzone.test");
+    EXPECT_EQ(r.status, 201) << r.body_text();
+    EXPECT_EQ(r.body, (json{{"name", "my-zone.test"}, {"source", "api"}}));
+}
+
+TEST_F(ApiTest, GetZonesListsEveryZoneByName) {
+    auto empty = call("GET", "/zones");
+    EXPECT_EQ(empty.status, 200);
+    EXPECT_EQ(empty.body, json::array());
+
+    call("PUT", "/zones/b.test");
+    call("PUT", "/zones/a.test");
+    auto r = call("GET", "/zones");
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, (json{{{"name", "a.test"}, {"source", "api"}}, {{"name", "b.test"}, {"source", "api"}}}));
+}
+
+TEST_F(ApiTest, DeleteZone) {
+    call("PUT", "/zones/a.test");
+    post({{"name", "www.a.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+
+    auto r = call("DELETE", "/zones/A.test");
+    EXPECT_EQ(r.status, 204);
+    EXPECT_FALSE(r.body);
+    EXPECT_TRUE(store_.zones().empty());
+    // Deleting a zone leaves its records (v2 spec §4.1).
+    EXPECT_EQ(store_.list().size(), 1u);
+
+    EXPECT_EQ(call("DELETE", "/zones/a.test").status, 404);
+    EXPECT_EQ(call("DELETE", "/zones/*.test").status, 400);
+}
+
+TEST_F(ApiTest, ZoneMethodsAndPaths) {
+    EXPECT_EQ(call("POST", "/zones").status, 405);
+    EXPECT_EQ(call("PUT", "/zones").status, 405);
+    EXPECT_EQ(call("DELETE", "/zones").status, 405);
+    EXPECT_EQ(call("GET", "/zones/a.test").status, 405);
+    EXPECT_EQ(call("POST", "/zones/a.test").status, 405);
+    EXPECT_EQ(call("PUT", "/zones/").status, 404);
+    EXPECT_EQ(call("PUT", "/zones/a.test/x").status, 404);
+}
+
+TEST(ApiZones, ConfigZonesAreListedAndCannotBeDeleted) {
+    const DomainName config_zones[] = {*DomainName::parse("internal")};
+    auto store = std::move(*RecordStore::open(":memory:", config_zones));
+    Api api(store, std::nullopt);
+
+    auto put = api.handle(req("PUT", "/zones/internal"));
+    EXPECT_EQ(put.status, 200);
+    EXPECT_EQ(put.body, (json{{"name", "internal"}, {"source", "config"}}));
+
+    auto del = api.handle(req("DELETE", "/zones/internal"));
+    EXPECT_EQ(del.status, 409);
+    EXPECT_TRUE(del.body && del.body->contains("error"));
+
+    api.handle(req("PUT", "/zones/api.test"));
+    EXPECT_EQ(api.handle(req("GET", "/zones")).body,
+              (json{{{"name", "api.test"}, {"source", "api"}}, {{"name", "internal"}, {"source", "config"}}}));
+}
+
+TEST_F(ApiAuthTest, ZonesNeedTheKey) {
+    EXPECT_EQ(call("/zones", std::nullopt).status, 401);
+    EXPECT_EQ(call("/zones", "Bearer s3cret").status, 200);
+    auto put = req("PUT", "/zones/a.test");
+    EXPECT_EQ(api_.handle(put).status, 401);
+}

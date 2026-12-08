@@ -40,7 +40,8 @@ struct ApiResponse {
     std::string body_text() const;
 };
 
-// The HTTP API (spec §5, §7) over a RecordStore and the query log. Transport adapters turn their
+// The HTTP API (spec §5, §7; v2 spec §4.3, §7) over a RecordStore, its zones
+// and the query log. Transport adapters turn their
 // requests into ApiRequests and write the ApiResponse back.
 //
 // Thread safety: handle() is as thread-safe as the store.
@@ -73,6 +74,9 @@ private:
     ApiResponse get_record(std::string_view id) const;
     ApiResponse delete_record(std::string_view id) const;
     ApiResponse get_queries(const ApiRequest& request) const;
+    ApiResponse get_zones() const;
+    ApiResponse put_zone(std::string_view name) const;
+    ApiResponse delete_zone(std::string_view name) const;
 
     RecordStore* store_;
     std::optional<std::string> api_key_;
@@ -83,6 +87,9 @@ private:
 // The JSON form of a query log entry (spec §7); "name" and "type" are
 // omitted when the question could not be parsed.
 nlohmann::json query_log_entry_to_json(const QueryLogEntry& entry);
+
+// The JSON form of a zone (v2 spec §4.3): {"name": ..., "source": "api"|"config"}.
+nlohmann::json zone_to_json(const Zone& zone);
 
 // Compares two strings in time that depends only on their lengths, not on
 // where they differ.
