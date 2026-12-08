@@ -173,6 +173,18 @@ TEST_F(ApiTest, Healthz) {
     EXPECT_EQ(r.body, (json{{"status", "ok"}}));
 }
 
+TEST(ApiHealth, Reports503WhenDnsIsStopped) {
+    auto store = std::move(*RecordStore::open(":memory:"));
+    bool running = true;
+    Api api(store, std::string("key"), [&running] { return running; });
+    EXPECT_EQ(api.handle(req("GET", "/healthz")).status, 200);
+    running = false;
+    auto r = api.handle(req("GET", "/healthz"));
+    EXPECT_EQ(r.status, 503);
+    EXPECT_EQ(r.header("Content-Type"), "application/json");
+    EXPECT_EQ(r.body, (json{{"status", "dns stopped"}}));
+}
+
 // --- POST /records ---
 
 TEST_F(ApiTest, PostSingleRecord) {
@@ -200,12 +212,34 @@ TEST_F(ApiTest, PostArrayKeepsInputOrder) {
     EXPECT_EQ(body[1]["owner"], "team");
 }
 
-TEST_F(ApiTest, PostDuplicateReturnsExisting) {
+TEST_F(ApiTest, PostDuplicateReturnsExistingWith200) {
     auto first = post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"ttl", 60}});
-    auto second = post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"ttl", 300}});
-    EXPECT_EQ(first["id"], second["id"]);
-    EXPECT_EQ(second["ttl"], 60);
+    auto r = call("POST", "/records",
+                  json{{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"ttl", 300}}.dump());
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    EXPECT_EQ(first["id"], (*r.body)["id"]);
+    EXPECT_EQ((*r.body)["ttl"], 60);
     EXPECT_EQ(store_.list().size(), 1u);
+}
+
+TEST_F(ApiTest, PostArrayOfDuplicatesGets200AndAnyNewRecordGets201) {
+    post({{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    const json dup = {{"name", "a.test"}, {"type", "A"}, {"address", "192.0.2.1"}};
+    auto all_dup = call("POST", "/records", json::array({dup, dup}).dump());
+    EXPECT_EQ(all_dup.status, 200) << all_dup.body_text();
+    ASSERT_TRUE(all_dup.body->is_array());
+    EXPECT_EQ(all_dup.body->size(), 2u);
+
+    auto mixed = call("POST", "/records",
+                      json::array({dup, {{"name", "b.test"}, {"type", "A"}, {"address", "192.0.2.2"}}}).dump());
+    EXPECT_EQ(mixed.status, 201) << mixed.body_text();
+    EXPECT_EQ(store_.list().size(), 2u);
+}
+
+TEST_F(ApiTest, PostEmptyArrayGets200) {
+    auto r = call("POST", "/records", "[]");
+    EXPECT_EQ(r.status, 200) << r.body_text();
+    EXPECT_EQ(r.body, json::array());
 }
 
 TEST_F(ApiTest, PostInvalidJsonGets400) {
@@ -243,12 +277,6 @@ TEST_F(ApiTest, PostCnameConflictGets409) {
                           {"name":"c.test","type":"CNAME","target":"b.test"}])");
     EXPECT_EQ(batch.status, 409);
     EXPECT_EQ(store_.list().size(), 1u);
-}
-
-TEST_F(ApiTest, PostEmptyArray) {
-    auto r = call("POST", "/records", "[]");
-    EXPECT_EQ(r.status, 201);
-    EXPECT_EQ(r.body, json::array());
 }
 
 // --- GET /records ---

@@ -54,8 +54,11 @@ public:
     // Adds records, all-or-nothing. Returns the stored records in input
     // order: a record that duplicates a stored one (or an earlier one in the
     // batch) is not stored again, and the existing record is returned in its
-    // place, with its original TTL. Input ids are ignored.
-    std::expected<std::vector<Record>, StoreError> add(std::span<const Record> records);
+    // place, with its original TTL. Input ids are ignored. When `stored` is
+    // given it receives the number of records newly stored (0 when every
+    // record was a duplicate).
+    std::expected<std::vector<Record>, StoreError> add(std::span<const Record> records,
+                                                       std::size_t* stored = nullptr);
 
     // The record with this id, if any.
     std::optional<Record> get(std::string_view id) const;

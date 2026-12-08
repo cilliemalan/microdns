@@ -102,7 +102,8 @@ optional `ttl` (default 0), an optional `owner`, and the fields for their type:
 API=http://localhost:8080
 AUTH="Authorization: Bearer $MICRODNS_API_KEY"   # only when a key is set
 
-# Add one record, or an array of records (all-or-nothing)
+# Add one record, or an array of records (all-or-nothing). 201 when anything
+# was stored; 200 when every record already existed (the stored ones are returned)
 curl -s -X POST $API/records -H "$AUTH" -H 'Content-Type: application/json' \
     -d '{"name": "web.example.test", "type": "A", "address": "10.0.0.5", "ttl": 60}'
 curl -s -X POST $API/records -H "$AUTH" -H 'Content-Type: application/json' \
@@ -117,7 +118,7 @@ curl -s -X DELETE $API/records/1 -H "$AUTH"
 curl -s -X DELETE "$API/records?owner=deploy-42" -H "$AUTH"
 curl -s -X DELETE "$API/records?all=true" -H "$AUTH"
 
-# Liveness (never needs the key)
+# Liveness (never needs the key); 503 {"status": "dns stopped"} if the DNS thread has died
 curl -s $API/healthz
 ```
 

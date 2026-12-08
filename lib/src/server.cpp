@@ -14,7 +14,6 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
         return std::unexpected(std::move(store.error()));
     }
     std::unique_ptr<Server> server(new Server(config, std::move(*store)));
-    server->api_ = std::make_unique<Api>(*server->store_, config.api_key);
 
     DnsServer::Options dns_options{.bind_address = config.bind_address, .port = config.dns_port};
     if (config.log_queries) {
@@ -25,6 +24,8 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
         return std::unexpected(std::format("cannot start DNS server: {}", dns.error()));
     }
     server->dns_ = std::move(*dns);
+    server->api_ = std::make_unique<Api>(*server->store_, config.api_key,
+                                         [dns = server->dns_.get()] { return dns->running(); });
 
     auto http = HttpServer::start(*server->api_, config.http_bind(), config.http_port);
     if (!http) {

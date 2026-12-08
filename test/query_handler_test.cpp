@@ -108,6 +108,7 @@ TEST_F(QueryHandlerTest, NxdomainForUnknownNames) {
     const auto response = respond_to(make_query(WireName{{"nope", "test"}}, A));
     ASSERT_TRUE(response);
     EXPECT_EQ(response->rcode, Rcode::nxdomain);
+    EXPECT_TRUE(response->aa);
     EXPECT_TRUE(response->answers.empty());
 }
 
@@ -124,6 +125,7 @@ TEST_F(QueryHandlerTest, FormerrEchoesIdAndQuestion) {
     const auto response = respond_to(packet);
     ASSERT_TRUE(response);
     EXPECT_EQ(response->rcode, Rcode::formerr);
+    EXPECT_FALSE(response->aa);
     EXPECT_EQ(response->id, 0xbeef);
     EXPECT_EQ(response->question, (Question{api_test, A, class_in}));
     EXPECT_TRUE(response->answers.empty());
@@ -134,6 +136,7 @@ TEST_F(QueryHandlerTest, RefusesOtherOpcodes) {
     ASSERT_TRUE(response);
     EXPECT_EQ(response->rcode, Rcode::refused);
     EXPECT_EQ(response->opcode, Opcode::update);
+    EXPECT_FALSE(response->aa);
     EXPECT_TRUE(response->answers.empty());
 }
 
@@ -141,6 +144,7 @@ TEST_F(QueryHandlerTest, RefusesOtherClasses) {
     const auto response = respond_to(make_query(api_test, A, {.qclass = 3, .edns_payload = {}}));
     ASSERT_TRUE(response);
     EXPECT_EQ(response->rcode, Rcode::refused);
+    EXPECT_FALSE(response->aa);
     EXPECT_TRUE(response->answers.empty());
 }
 
@@ -148,6 +152,7 @@ TEST_F(QueryHandlerTest, BadversForEdnsVersionAboveZero) {
     const auto response = respond_to(make_query(api_test, A, {.edns_payload = 1232, .edns_version = 1}));
     ASSERT_TRUE(response);
     EXPECT_EQ(response->rcode, Rcode::badvers);
+    EXPECT_FALSE(response->aa);
     EXPECT_TRUE(response->edns);
     EXPECT_TRUE(response->answers.empty());
 }

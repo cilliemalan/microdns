@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -54,6 +55,10 @@ public:
     // The bound port for UDP and TCP (the real one when 0 was requested).
     std::uint16_t port() const { return sockets_.port; }
 
+    // True while the DNS thread is serving. False once the loop has exited,
+    // whether through stop() or a failure of its own (spec §2).
+    bool running() const { return running_.load(std::memory_order_acquire); }
+
     // Signals the loop through its eventfd and joins the thread; every socket
     // is closed afterwards. Safe to call more than once, from any thread other
     // than the server's own.
@@ -70,6 +75,7 @@ private:
     DnsSockets sockets_;
     UniqueFd epoll_;
     UniqueFd wake_; // eventfd; written by stop()
+    std::atomic<bool> running_{false};
     std::thread thread_;
 };
 

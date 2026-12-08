@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,8 +48,13 @@ public:
     // Request bodies larger than this get 413.
     static constexpr std::size_t max_body_size = 1024 * 1024;
 
-    // With no key (or an empty key), every endpoint is open.
-    Api(RecordStore& store, std::optional<std::string> api_key);
+    // Reports whether the DNS thread is still serving; /healthz answers 503
+    // when it returns false.
+    using HealthCheck = std::function<bool()>;
+
+    // With no key (or an empty key), every endpoint is open. With no health
+    // check, /healthz always reports ok.
+    Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running = {});
 
     ApiResponse handle(const ApiRequest& request) const;
 
@@ -65,6 +71,7 @@ private:
 
     RecordStore* store_;
     std::optional<std::string> api_key_;
+    HealthCheck dns_running_;
 };
 
 // Compares two strings in time that depends only on their lengths, not on

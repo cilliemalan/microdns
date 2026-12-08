@@ -438,6 +438,7 @@ std::expected<std::unique_ptr<DnsServer>, std::string> DnsServer::start(const Re
     }
     std::unique_ptr<DnsServer> server(new DnsServer(index, std::move(options), std::move(*sockets),
                                                     std::move(epoll), std::move(wake)));
+    server->running_.store(true, std::memory_order_release);
     server->thread_ = std::thread([raw = server.get()] { raw->run(); });
     return server;
 }
@@ -450,10 +451,15 @@ DnsServer::DnsServer(const RecordIndex& index, Options options, DnsSockets socke
 DnsServer::~DnsServer() { stop(); }
 
 void DnsServer::run() {
-    Loop loop(index_, options_, epoll_.get(), wake_.get(), sockets_.udp.get(),
-              sockets_.tcp.get());
-    loop.run();
-    // Connections close as the loop goes out of scope.
+    try {
+        Loop loop(index_, options_, epoll_.get(), wake_.get(), sockets_.udp.get(),
+                  sockets_.tcp.get());
+        loop.run();
+        // Connections close as the loop goes out of scope.
+    } catch (...) {
+        // The loop is gone either way; running() reports it.
+    }
+    running_.store(false, std::memory_order_release);
 }
 
 void DnsServer::stop() {

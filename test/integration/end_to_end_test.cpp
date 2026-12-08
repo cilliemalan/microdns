@@ -62,9 +62,9 @@ protected:
         return result.value_or(HttpResult{});
     }
 
-    json add(const json& records) {
+    json add(const json& records, int status = 201) {
         auto response = api("POST", "/records", records.dump());
-        EXPECT_EQ(response.status, 201) << response.body;
+        EXPECT_EQ(response.status, status) << response.body;
         return json::parse(response.body, nullptr, false);
     }
 
@@ -119,9 +119,11 @@ TEST_F(EndToEndTest, ApiAddListGetAndDelete) {
     EXPECT_EQ(batch[2]["text"], "hello");
     EXPECT_FALSE(batch[2].contains("owner"));
 
-    // Adding a duplicate returns the existing record.
+    // Adding a duplicate returns the existing record, with 200: nothing new
+    // was stored.
     const json duplicate = add({{"name", "www.example.test"}, {"type", "A"},
-                                {"address", "192.0.2.1"}, {"ttl", 999}, {"owner", "team-a"}});
+                                {"address", "192.0.2.1"}, {"ttl", 999}, {"owner", "team-a"}},
+                               200);
     EXPECT_EQ(duplicate["id"], single["id"]);
     EXPECT_EQ(duplicate["ttl"], 60);
 

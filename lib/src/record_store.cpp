@@ -29,7 +29,8 @@ std::expected<RecordStore, std::string> RecordStore::load(RecordRepository repos
     return store;
 }
 
-std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const Record> records) {
+std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const Record> records,
+                                                                std::size_t* stored) {
     std::lock_guard write_lock(*write_mutex_);
 
     // Where each input record's result comes from: an existing record, or an
@@ -75,6 +76,9 @@ std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const 
         }
     }
 
+    if (stored) {
+        *stored = fresh.size();
+    }
     std::vector<Record> result;
     result.reserve(records.size());
     for (std::size_t i = 0; i < records.size(); ++i) {

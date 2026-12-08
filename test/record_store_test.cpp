@@ -121,6 +121,17 @@ TEST(RecordStore, DuplicateReturnsExistingRecordWithOriginalTtl) {
     EXPECT_EQ(store.list().size(), 1u);
 }
 
+TEST(RecordStore, ReportsHowManyRecordsWereNewlyStored) {
+    auto store = memory();
+    std::size_t stored = 99;
+    ok(store.add(std::vector{make("a.test", a("192.0.2.1")), make("a.test", a("192.0.2.1"))}, &stored));
+    EXPECT_EQ(stored, 1u);
+    ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}, &stored));
+    EXPECT_EQ(stored, 0u);
+    ok(store.add(std::vector{make("a.test", a("192.0.2.1")), make("b.test", a("192.0.2.2"))}, &stored));
+    EXPECT_EQ(stored, 1u);
+}
+
 TEST(RecordStore, SameDataUnderDifferentOwnersIsStoredTwice) {
     auto store = memory();
     ok(store.add(std::vector{make("a.test", a("192.0.2.1"), "x")}));

@@ -177,6 +177,15 @@ TEST_F(DnsServerTest, TcpHandlesQueriesSplitAndBatchedAcrossWrites) {
     }
 }
 
+TEST_F(DnsServerTest, ReportsWhetherItsThreadIsRunning) {
+    start();
+    EXPECT_TRUE(server_->running());
+    server_->stop();
+    EXPECT_FALSE(server_->running());
+    server_->stop();
+    EXPECT_FALSE(server_->running());
+}
+
 TEST_F(DnsServerTest, MalformedQueriesGetFormerrAndShortOnesAreDropped) {
     start();
     Bytes truncated = make_query("api.test", A);
@@ -184,6 +193,7 @@ TEST_F(DnsServerTest, MalformedQueriesGetFormerrAndShortOnesAreDropped) {
     const auto formerr = udp_exchange(port(), truncated);
     ASSERT_TRUE(formerr);
     EXPECT_EQ(decode_result(*formerr)->header.rcode, 1);
+    EXPECT_FALSE(decode_result(*formerr)->header.aa);
 
     EXPECT_FALSE(udp_exchange(port(), Bytes{1, 2, 3}, "127.0.0.1", 200ms));
     // The server keeps going.

@@ -180,7 +180,8 @@ std::optional<std::vector<std::pair<std::string, std::string>>> parse_query_stri
     return params;
 }
 
-Api::Api(RecordStore& store, std::optional<std::string> api_key) : store_(&store) {
+Api::Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running)
+    : store_(&store), dns_running_(std::move(dns_running)) {
     if (api_key && !api_key->empty()) {
         api_key_ = std::move(api_key);
     }
@@ -217,6 +218,9 @@ ApiResponse Api::handle(const ApiRequest& request) const {
     if (path == "/healthz") {
         if (method != "GET") {
             return error(405, "method not allowed");
+        }
+        if (dns_running_ && !dns_running_()) {
+            return json_response(503, json{{"status", "dns stopped"}});
         }
         return json_response(200, json{{"status", "ok"}});
     }
@@ -287,18 +291,21 @@ ApiResponse Api::post_records(const ApiRequest& request) const {
         }
     }
 
-    auto stored = store_->add(records);
+    std::size_t stored_count = 0;
+    auto stored = store_->add(records, &stored_count);
     if (!stored) {
         return store_error(stored.error());
     }
+    // 200 when every record was a duplicate and nothing new was stored.
+    const int status = stored_count > 0 ? 201 : 200;
     if (body.is_object()) {
-        return json_response(201, record_to_json(stored->front()));
+        return json_response(status, record_to_json(stored->front()));
     }
     json result = json::array();
     for (const auto& record : *stored) {
         result.push_back(record_to_json(record));
     }
-    return json_response(201, std::move(result));
+    return json_response(status, std::move(result));
 }
 
 ApiResponse Api::get_records(const ApiRequest& request) const {

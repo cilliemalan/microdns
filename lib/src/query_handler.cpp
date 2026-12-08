@@ -13,7 +13,6 @@ Response response_to(const Header& header, std::optional<Question> question, Rco
     Response response;
     response.id = header.id;
     response.opcode = header.opcode;
-    response.aa = true;
     response.rd = header.rd;
     response.rcode = rcode;
     response.question = std::move(question);
@@ -40,7 +39,7 @@ Response respond_to_query(const RecordIndex::Reader& index, const Query& query) 
 } // namespace
 
 std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQuery& query) {
-    return std::visit(
+    auto response = std::visit(
         [&](const auto& parsed) -> std::optional<Response> {
             using T = std::decay_t<decltype(parsed)>;
             if constexpr (std::is_same_v<T, DropPacket>) {
@@ -52,6 +51,11 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ParsedQu
             }
         },
         query);
+    if (response) {
+        // AA only on local answers that are NOERROR or NXDOMAIN (spec §2).
+        response->aa = response->rcode == Rcode::noerror || response->rcode == Rcode::nxdomain;
+    }
+    return response;
 }
 
 std::optional<HandledPacket> handle_query(const RecordIndex& index,
