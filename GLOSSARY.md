@@ -28,6 +28,10 @@ _Avoid_: Domain, local suffix, namespace
 A real DNS resolver that microdns forwards a query to when it has no records for the name and the name is outside every zone.
 _Avoid_: Forwarder, parent resolver
 
+**Cached answer**:
+An answer from an upstream, positive or negative, that microdns keeps for a limited time and serves again for the same name and type without asking the upstream.
+_Avoid_: Cache entry, cached record
+
 **Local answer**:
 An answer microdns builds from its own records and zones, as opposed to one relayed from an upstream.
 _Avoid_: Authoritative answer (in prose), hit
