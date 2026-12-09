@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 #include "microdns/query_log_buffer.hpp"
@@ -43,6 +44,45 @@ std::optional<std::uint32_t> soa_minimum(const OpaqueData& data) {
 
 bool matches(const CacheKey& key, const CacheFilter& filter) {
     return (!filter.name || key.name == *filter.name) && (!filter.type || key.type == *filter.type);
+}
+
+// The labels of a CacheKey name (query_log_name text), split at the dots
+// that are not escaped. Escapes stay in their labels, so a label with one
+// never equals a DomainName label.
+std::vector<std::string_view> key_labels(std::string_view text) {
+    std::vector<std::string_view> labels;
+    if (text == ".") {
+        return labels;
+    }
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') {
+            ++i; // the escaped character, or the first digit of \DDD
+        } else if (text[i] == '.') {
+            labels.push_back(text.substr(start, i - start));
+            start = i + 1;
+        }
+    }
+    labels.push_back(text.substr(start));
+    return labels;
+}
+
+// Whether `key` ends with the labels of `name`, and has at least `extra`
+// labels more than it.
+bool ends_with(std::span<const std::string_view> key, const DomainName& name, std::size_t extra) {
+    const std::vector<std::string_view> labels = name.labels();
+    return key.size() >= labels.size() + extra &&
+           std::ranges::equal(key.last(labels.size()), labels);
+}
+
+bool purged(const CacheKey& key, const CachePurge& purge) {
+    const std::vector<std::string_view> labels = key_labels(key.name);
+    const auto any = [&](const std::vector<DomainName>& names, std::size_t extra, bool exact) {
+        return std::ranges::any_of(names, [&](const DomainName& name) {
+            return ends_with(labels, name, extra) && (!exact || labels.size() == name.label_count());
+        });
+    };
+    return any(purge.names, 0, true) || any(purge.below, 1, false) || any(purge.subtrees, 0, false);
 }
 
 std::chrono::steady_clock::time_point expiry(std::chrono::steady_clock::time_point stored, std::uint32_t ttl) {
@@ -177,6 +217,23 @@ bool Cache::store_if(const Question& question, const UpstreamReply& reply,
         lru_.pop_back();
     }
     return true;
+}
+
+std::size_t Cache::purge(const CachePurge& purge) {
+    std::size_t dropped = 0;
+
+    std::lock_guard lock(mutex_);
+    ++generation_;
+    for (auto it = index_.begin(); it != index_.end();) {
+        if (!purged(it->first, purge)) {
+            ++it;
+            continue;
+        }
+        ++dropped;
+        lru_.erase(it->second);
+        it = index_.erase(it);
+    }
+    return dropped;
 }
 
 std::optional<CacheHit> Cache::lookup(const Question& question) {

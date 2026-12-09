@@ -48,6 +48,32 @@ std::expected<RecordStore, std::string> RecordStore::load(RecordRepository repos
     return store;
 }
 
+void RecordStore::purge_cache(std::span<const DomainName> names) const {
+    if (cache_ == nullptr) {
+        return;
+    }
+    CachePurge purge;
+    {
+        auto reader = index_->read();
+        for (const DomainName& name : names) {
+            // A CNAME at the name changes every type there.
+            purge.names.push_back(name);
+            if (name.is_wildcard()) {
+                // The wildcard may now answer any name below its parent.
+                purge.below.push_back(*name.parent());
+            }
+            // Ancestors without records of their own are empty non-terminals
+            // now. The first one with records existed before, and so did
+            // everything above it.
+            for (auto ancestor = name.parent(); ancestor && reader.records_at(*ancestor) == nullptr;
+                 ancestor = ancestor->parent()) {
+                purge.names.push_back(*ancestor);
+            }
+        }
+    }
+    cache_->purge(purge);
+}
+
 std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const Record> records,
                                                                 std::size_t* stored) {
     // Where each input record's result comes from: an existing record, or an
@@ -96,6 +122,12 @@ std::expected<std::vector<Record>, StoreError> RecordStore::add(std::span<const 
             std::abort();
         }
     }
+
+    std::vector<DomainName> names;
+    for (const Record& record : records) {
+        names.push_back(record.name);
+    }
+    purge_cache(names);
 
     if (stored) {
         *stored = fresh.size();
@@ -147,6 +179,7 @@ std::expected<std::vector<Record>, StoreError> RecordStore::replace(const Domain
                      "the index no longer matches the database\n";
         std::abort();
     }
+    purge_cache(std::span(&name, 1));
     return fresh;
 }
 
@@ -196,6 +229,7 @@ std::expected<Record, StoreError> RecordStore::update(std::string_view id, const
                      "the index no longer matches the database\n";
         std::abort();
     }
+    purge_cache(std::span(&updated.name, 1));
     return updated;
 }
 
@@ -245,7 +279,16 @@ std::expected<RecordStore::AddedZone, StoreError> RecordStore::add_zone(const Do
         return std::unexpected(
             StoreError{StoreError::Kind::invalid, std::format("zone {} is a wildcard name", name.str())});
     }
+    // Every zone add purges, even when the zone already exists (v3 spec §3.6).
+    const auto purge_zone = [&] {
+        if (cache_ != nullptr) {
+            CachePurge purge;
+            purge.subtrees.push_back(name);
+            cache_->purge(purge);
+        }
+    };
     if (auto source = zones_->find(name)) {
+        purge_zone();
         return AddedZone{Zone{name, *source}, false};
     }
     auto added = repository_.add_zone(name);
@@ -253,6 +296,7 @@ std::expected<RecordStore::AddedZone, StoreError> RecordStore::add_zone(const Do
         return std::unexpected(StoreError{StoreError::Kind::storage, std::move(added.error())});
     }
     zones_->add(name, ZoneSource::api);
+    purge_zone();
     return AddedZone{Zone{name, ZoneSource::api}, true};
 }
 

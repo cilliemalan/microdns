@@ -510,3 +510,100 @@ TEST(CachedResponse, RebuildsOptAndTruncatesToTheClientsLimit) {
     EXPECT_TRUE(decoded->header.tc);
     EXPECT_TRUE(decoded->answers.empty());
 }
+
+namespace {
+
+DomainName domain(std::string_view text) { return *DomainName::parse(text); }
+
+std::vector<std::string> cached_names(Cache& cache) {
+    std::vector<std::string> names;
+    for (const CachedAnswer& answer : cache.list()) {
+        names.push_back(answer.key.name + "/" + std::to_string(answer.key.type));
+    }
+    return names;
+}
+
+// Caches a positive answer at each name, for A and AAAA.
+void fill(Cache& cache, std::initializer_list<WireName> names) {
+    for (const WireName& name : names) {
+        for (std::uint16_t type : {A, AAAA}) {
+            ASSERT_TRUE(cache.store(Question{name, type},
+                                    reply(Rcode::noerror, {ResourceRecord{name, 60, OpaqueData{type, class_in, {1}}}})));
+        }
+    }
+}
+
+const WireName deep{{"a", "www", "example", "com"}};
+const WireName other{{"wwwexample", "com"}};
+
+} // namespace
+
+TEST(Cache, PurgeDropsExactNamesForEveryType) {
+    FakeClock clock;
+    Cache cache(100, 300, clock.clock());
+    fill(cache, {www, example, deep, cdn});
+    // The name matches case-insensitively, as keys are normalised.
+    ASSERT_TRUE(cache.store(Question{WireName{{"WWW", "Example", "COM"}}, MX},
+                            reply(Rcode::noerror, {ResourceRecord{www, 60, OpaqueData{MX, class_in, {1}}}})));
+
+    CachePurge purge;
+    purge.names.push_back(domain("www.example.com"));
+    EXPECT_EQ(cache.purge(purge), 3u);
+    EXPECT_EQ(cached_names(cache), (std::vector<std::string>{"a.www.example.com/1", "a.www.example.com/28",
+                                                             "cdn.example.net/1", "cdn.example.net/28",
+                                                             "example.com/1", "example.com/28"}));
+}
+
+TEST(Cache, PurgeDropsNamesBelowAndSubtrees) {
+    FakeClock clock;
+    Cache cache(100, 300, clock.clock());
+    fill(cache, {www, example, deep, cdn, other});
+
+    CachePurge below;
+    below.below.push_back(domain("example.com"));
+    EXPECT_EQ(cache.purge(below), 4u);
+    // The parent itself and a name that only shares a text suffix stay.
+    EXPECT_EQ(cached_names(cache),
+              (std::vector<std::string>{"cdn.example.net/1", "cdn.example.net/28", "example.com/1",
+                                        "example.com/28", "wwwexample.com/1", "wwwexample.com/28"}));
+
+    CachePurge subtree;
+    subtree.subtrees.push_back(domain("example.net"));
+    subtree.subtrees.push_back(domain("example.com"));
+    EXPECT_EQ(cache.purge(subtree), 4u);
+    EXPECT_EQ(cached_names(cache), (std::vector<std::string>{"wwwexample.com/1", "wwwexample.com/28"}));
+}
+
+TEST(Cache, PurgeSplitsKeysOnlyAtUnescapedDots) {
+    FakeClock clock;
+    Cache cache(100, 300, clock.clock());
+    // One label "x.example", then "com": not below example.com.
+    const WireName dotted{{"x.example", "com"}};
+    const WireName escaped{{"\\", "example", "com"}};
+    fill(cache, {dotted, escaped});
+
+    CachePurge purge;
+    purge.below.push_back(domain("example.com"));
+    // Only the name whose first label is a backslash lies below example.com.
+    EXPECT_EQ(cache.purge(purge), 2u);
+    EXPECT_EQ(cached_names(cache), (std::vector<std::string>{"x\\.example.com/1", "x\\.example.com/28"}));
+}
+
+TEST(Cache, PurgeAdvancesTheGenerationEvenWhenNothingMatches) {
+    FakeClock clock;
+    Cache cache(10, 300, clock.clock());
+    const Question question{www, A};
+    const Bytes bytes = wire(question, reply(Rcode::noerror, {a_record(www, 60)}));
+
+    // A query reads the generation, then a change purges during its forward.
+    const std::uint64_t before = cache.generation();
+    CachePurge purge;
+    purge.names.push_back(domain("unrelated.test"));
+    EXPECT_EQ(cache.purge(purge), 0u);
+    EXPECT_EQ(cache.generation(), before + 1);
+    EXPECT_FALSE(cache.store(question, bytes, before));
+    EXPECT_EQ(cache.lookup(question), std::nullopt);
+
+    EXPECT_EQ(cache.purge(CachePurge{}), 0u);
+    EXPECT_EQ(cache.generation(), before + 2);
+}

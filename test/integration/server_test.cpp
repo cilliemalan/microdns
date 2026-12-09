@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -254,4 +255,89 @@ TEST(ServerForwarding, ForwardsThroughMicrodnsUpstream) {
     EXPECT_EQ(entries[0]["source"], "forwarded");
     EXPECT_EQ(entries[1]["source"], "forwarded");
     EXPECT_EQ(entries[2]["source"], "local");
+}
+
+// v3 spec §3.3: a record or zone added through the API shadows the cached
+// answers it covers, so the next query is answered locally.
+TEST(ServerForwarding, AddingARecordOrZoneShadowsCachedAnswers) {
+    Config upstream_config;
+    upstream_config.bind_address = "127.0.0.1";
+    upstream_config.dns_port = 0;
+    upstream_config.http_port = 0;
+    upstream_config.log_queries = false;
+    auto upstream = Server::start(upstream_config);
+    ASSERT_TRUE(upstream.has_value()) << upstream.error();
+    const std::uint16_t upstream_http = (*upstream)->http_port();
+    for (const char* name : {"www.example", "other.example"}) {
+        auto created = http_request(upstream_http, "POST", "/records",
+                                    json{{"name", name}, {"type", "A"}, {"address", "203.0.113.1"}, {"ttl", 300}}
+                                        .dump());
+        ASSERT_TRUE(created);
+        ASSERT_EQ(created->status, 201);
+    }
+    const auto upstream_queries = [&] {
+        auto queries = http_request(upstream_http, "GET", "/queries");
+        EXPECT_TRUE(queries);
+        const auto body = json::parse(queries->body);
+        return (body.is_array() ? body : body.at("queries")).size();
+    };
+
+    Config config;
+    config.bind_address = "127.0.0.1";
+    config.dns_port = 0;
+    config.http_port = 0;
+    config.log_queries = false;
+    config.upstreams = {{"127.0.0.1", (*upstream)->dns_port()}};
+    auto server = Server::start(config);
+    ASSERT_TRUE(server.has_value()) << server.error();
+    const std::uint16_t dns = (*server)->dns_port();
+    const std::uint16_t http = (*server)->http_port();
+    const auto ask = [&](const std::string& name) {
+        auto reply = udp_exchange(dns, make_query(name, A));
+        return reply ? decode_result(*reply) : std::nullopt;
+    };
+
+    for (const char* name : {"www.example", "other.example"}) {
+        for (int i = 0; i < 2; ++i) {
+            const auto answer = ask(name);
+            ASSERT_TRUE(answer);
+            ASSERT_EQ(answer->answers.size(), 1u);
+        }
+    }
+    // The repeats came from the cache.
+    EXPECT_EQ(upstream_queries(), 2u);
+    Cache* cache = (*server)->cache();
+    ASSERT_NE(cache, nullptr);
+    const auto cached_names = [&] {
+        std::vector<std::string> names;
+        for (const CachedAnswer& answer : cache->list()) {
+            names.push_back(answer.key.name);
+        }
+        return names;
+    };
+    EXPECT_EQ(cached_names(), (std::vector<std::string>{"other.example", "www.example"}));
+
+    // A TXT record at the name shadows the cached A answer.
+    auto txt = http_request(http, "POST", "/records",
+                            R"({"name":"www.example","type":"TXT","text":"local"})");
+    ASSERT_TRUE(txt);
+    ASSERT_EQ(txt->status, 201);
+    EXPECT_EQ(cached_names(), std::vector<std::string>{"other.example"});
+    const auto nodata = ask("www.example");
+    ASSERT_TRUE(nodata);
+    EXPECT_TRUE(nodata->header.aa);
+    EXPECT_EQ(nodata->header.rcode, 0);
+    EXPECT_TRUE(nodata->answers.empty());
+
+    // A zone shadows every cached answer at or below it.
+    auto zone = http_request(http, "PUT", "/zones/example");
+    ASSERT_TRUE(zone);
+    ASSERT_EQ(zone->status / 100, 2);
+    EXPECT_TRUE(cached_names().empty());
+    const auto nxdomain = ask("other.example");
+    ASSERT_TRUE(nxdomain);
+    EXPECT_TRUE(nxdomain->header.aa);
+    EXPECT_EQ(nxdomain->header.rcode, 3);
+
+    EXPECT_EQ(upstream_queries(), 2u);
 }

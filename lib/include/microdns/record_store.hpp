@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "microdns/cache.hpp"
 #include "microdns/record.hpp"
 #include "microdns/record_index.hpp"
 #include "microdns/record_repository.hpp"
@@ -120,6 +121,12 @@ public:
     // a zone, and fails with `conflict` for a config zone.
     std::expected<bool, StoreError> remove_zone(const DomainName& name);
 
+    // The answer cache whose shadowed answers (v3 spec §3.3) every record add
+    // or replace and every zone add purges, after the index or zone set has
+    // changed; null for none. Set it before the servers run; the cache must
+    // outlive the store.
+    void set_cache(Cache* cache) { cache_ = cache; }
+
     // The index the DNS thread answers from.
     const RecordIndex& index() const { return *index_; }
 
@@ -130,11 +137,16 @@ public:
 private:
     explicit RecordStore(RecordRepository repository);
 
+    // Purges the cached answers that records added or replaced at these
+    // names (as the index now holds them) shadow.
+    void purge_cache(std::span<const DomainName> names) const;
+
     RecordRepository repository_;
     // Held by pointer: the index owns a mutex and must not move.
     std::unique_ptr<RecordIndex> index_;
     // Held by pointer for the same reason.
     std::unique_ptr<ZoneSet> zones_;
+    Cache* cache_ = nullptr;
 };
 
 } // namespace microdns

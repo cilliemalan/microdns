@@ -24,6 +24,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
     if (config.cache_size > 0) {
         server->cache_ = std::make_unique<Cache>(config.cache_size, config.cache_max_ttl);
         dns_options.cache = server->cache_.get();
+        server->store_->set_cache(server->cache_.get());
     }
     if (config.log_queries) {
         server->log_ = std::make_unique<LogQueue>(LogQueue::default_capacity, write_log_line);

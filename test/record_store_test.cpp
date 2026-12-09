@@ -585,3 +585,144 @@ TEST(RecordStoreDeathTest, IndexInsertFailureAfterCommitAborts) {
         },
         "index no longer matches the database");
 }
+
+// Shadowed cached answers (v3 spec §3.3, §3.6).
+namespace {
+
+constexpr std::uint16_t type_a = 1;
+constexpr std::uint16_t type_aaaa = 28;
+
+// A store with a cache holding A and AAAA answers at each of `names`.
+struct CachedStore {
+    RecordStore store = memory();
+    Cache cache{100, 300};
+
+    explicit CachedStore(std::initializer_list<std::string_view> names) {
+        store.set_cache(&cache);
+        for (std::string_view text : names) {
+            const WireName name = WireName::from(dn(text));
+            for (std::uint16_t type : {type_a, type_aaaa}) {
+                UpstreamReply reply;
+                reply.answers.push_back(ResourceRecord{name, 60, OpaqueData{type, class_in, {1}}});
+                EXPECT_TRUE(cache.store(Question{name, type}, reply)) << text;
+            }
+        }
+    }
+
+    // The cached names, each once, in order.
+    std::vector<std::string> names() {
+        std::vector<std::string> result;
+        for (const CachedAnswer& answer : cache.list()) {
+            if (result.empty() || result.back() != answer.key.name) {
+                result.push_back(answer.key.name);
+            }
+        }
+        return result;
+    }
+};
+
+using Names = std::vector<std::string>;
+
+} // namespace
+
+TEST(RecordStoreCache, AddDropsTheNameForEveryType) {
+    CachedStore s({"a.test", "b.test", "x.a.test"});
+    const std::uint64_t before = s.cache.generation();
+    ok(s.store.add(std::vector{make("a.test", txt("hello"))}));
+    // The TXT record shadows the cached A and AAAA answers at its name.
+    EXPECT_EQ(s.names(), (Names{"b.test", "x.a.test"}));
+    EXPECT_EQ(s.cache.generation(), before + 1);
+}
+
+TEST(RecordStoreCache, ReplaceAndUpdateDropTheName) {
+    CachedStore s({"a.test", "b.test", "c.test"});
+    const Record added = ok(s.store.add(std::vector{make("c.test", a("192.0.2.9"))}))[0];
+    EXPECT_EQ(s.names(), (Names{"a.test", "b.test"}));
+
+    ok(s.store.replace(dn("a.test"), RecordType::A, std::vector{make("a.test", a("192.0.2.1"))}));
+    EXPECT_EQ(s.names(), (Names{"b.test"}));
+
+    // An update at a name that something cached since.
+    UpstreamReply reply;
+    const WireName c = WireName::from(dn("c.test"));
+    reply.answers.push_back(ResourceRecord{c, 60, OpaqueData{type_aaaa, class_in, {1}}});
+    ASSERT_TRUE(s.cache.store(Question{c, type_aaaa}, reply));
+    const std::uint64_t before = s.cache.generation();
+    ok(s.store.update(added.id, make("c.test", a("192.0.2.10"))));
+    EXPECT_EQ(s.names(), (Names{"b.test"}));
+    EXPECT_EQ(s.cache.generation(), before + 1);
+}
+
+TEST(RecordStoreCache, WildcardDropsNamesBelowItsParent) {
+    CachedStore s({"lab.test", "a.lab.test", "x.y.lab.test", "other.test"});
+    s.store.set_cache(nullptr);
+    ok(s.store.add(std::vector{make("lab.test", a("192.0.2.9"))}));
+    s.store.set_cache(&s.cache);
+    ok(s.store.add(std::vector{make("*.lab.test", a("192.0.2.1"))}));
+    // The parent holds records, so it is not shadowed.
+    EXPECT_EQ(s.names(), (Names{"lab.test", "other.test"}));
+}
+
+TEST(RecordStoreCache, NewEmptyNonTerminalsAreDropped) {
+    CachedStore s({"b.c.test", "c.test", "test", "x.c.test"});
+    ok(s.store.add(std::vector{make("c.test", a("192.0.2.1"))}));
+    // test became an empty non-terminal; c.test holds the record.
+    EXPECT_EQ(s.names(), (Names{"b.c.test", "x.c.test"}));
+
+    // Refill the ancestors: b.c.test becomes an empty non-terminal, but
+    // c.test has records, so it and test stay.
+    for (std::string_view text : {"c.test", "test"}) {
+        const WireName name = WireName::from(dn(text));
+        UpstreamReply reply;
+        reply.answers.push_back(ResourceRecord{name, 60, OpaqueData{type_a, class_in, {1}}});
+        ASSERT_TRUE(s.cache.store(Question{name, type_a}, reply));
+    }
+    ok(s.store.add(std::vector{make("a.b.c.test", a("192.0.2.2"))}));
+    EXPECT_EQ(s.names(), (Names{"c.test", "test", "x.c.test"}));
+}
+
+TEST(RecordStoreCache, ZoneAddDropsNamesAtOrBelowIt) {
+    CachedStore s({"lab", "a.lab", "b.a.lab", "labx", "test"});
+    const std::uint64_t before = s.cache.generation();
+    ok(s.store.add_zone(dn("lab")));
+    EXPECT_EQ(s.names(), (Names{"labx", "test"}));
+    EXPECT_EQ(s.cache.generation(), before + 1);
+    // Adding an existing zone still advances the generation.
+    ok(s.store.add_zone(dn("lab")));
+    EXPECT_EQ(s.cache.generation(), before + 2);
+}
+
+TEST(RecordStoreCache, DuplicateAddStillAdvancesTheGeneration) {
+    CachedStore s({});
+    ok(s.store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+    const std::uint64_t before = s.cache.generation();
+    std::size_t stored = 1;
+    ok(s.store.add(std::vector{make("a.test", a("192.0.2.1"))}, &stored));
+    EXPECT_EQ(stored, 0u);
+    EXPECT_EQ(s.cache.generation(), before + 1);
+}
+
+TEST(RecordStoreCache, DeletesAndFailedWritesDropNothing) {
+    CachedStore s({"a.test", "b.test", "lab"});
+    s.store.set_cache(nullptr);
+    const Record added = ok(s.store.add(std::vector{make("a.test", a("192.0.2.1"), "x")}))[0];
+    ok(s.store.add_zone(dn("lab")));
+    s.store.set_cache(&s.cache);
+    const std::uint64_t before = s.cache.generation();
+
+    EXPECT_TRUE(ok(s.store.remove(added.id)));
+    RecordFilter filter;
+    filter.name = dn("b.test");
+    ok(s.store.remove_matching(filter));
+    ok(s.store.remove_all());
+    EXPECT_TRUE(ok(s.store.remove_zone(dn("lab"))));
+    // A CNAME conflict fails before anything changes.
+    ok(s.store.add(std::vector{make("c.test", a("192.0.2.3"))}));
+    const std::uint64_t after_add = s.cache.generation();
+    EXPECT_FALSE(s.store.add(std::vector{make("c.test", cname("a.test"))}));
+    EXPECT_FALSE(s.store.add_zone(dn("*.wild")));
+
+    EXPECT_EQ(s.names(), (Names{"a.test", "b.test", "lab"}));
+    EXPECT_EQ(after_add, before + 1);
+    EXPECT_EQ(s.cache.generation(), after_add);
+}

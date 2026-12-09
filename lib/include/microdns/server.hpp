@@ -42,6 +42,9 @@ public:
     // The bound HTTP port (the real one when 0 was requested).
     std::uint16_t http_port() const { return http_->port(); }
 
+    // The answer cache; null when MICRODNS_CACHE_SIZE is 0.
+    Cache* cache() const { return cache_.get(); }
+
     // startup_log_lines() for this server's config and bound ports.
     std::vector<std::string> startup_log() const;
 

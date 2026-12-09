@@ -31,12 +31,12 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 4: Shadowed answers (§3.3)
 
-- [ ] Drop cached answers at the name of an added or replaced record, for every type.
-- [ ] Drop names below the parent of a new wildcard record, and ancestors that became empty non-terminals.
-- [ ] Drop names at or below a new zone.
-- [ ] Every record add or replace and every zone add increments the generation, even when nothing is dropped; deletes do not.
-- [ ] Unit test for each case, and for a reply arriving after a purge during its forward.
-- [ ] Integration test: after adding a record at a cached name, the query is answered locally and the upstream is not asked.
+- [x] Drop cached answers at the name of an added or replaced record, for every type.
+- [x] Drop names below the parent of a new wildcard record, and ancestors that became empty non-terminals.
+- [x] Drop names at or below a new zone.
+- [x] Every record add or replace and every zone add increments the generation, even when nothing is dropped; deletes do not.
+- [x] Unit test for each case, and for a reply arriving after a purge during its forward.
+- [x] Integration test: after adding a record at a cached name, the query is answered locally and the upstream is not asked.
 
 ## Phase 5: Cache API and health (§3.4, §4)
 

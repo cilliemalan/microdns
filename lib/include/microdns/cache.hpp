@@ -16,6 +16,7 @@
 #include "microdns/dns_header.hpp"
 #include "microdns/dns_message.hpp"
 #include "microdns/dns_question.hpp"
+#include "microdns/domain_name.hpp"
 
 namespace microdns {
 
@@ -83,6 +84,14 @@ struct CacheFilter {
     std::optional<std::uint16_t> type;
 };
 
+// The cached answers a record or zone change shadows (v3 spec §3.3), by
+// name and for every type. Cache keys match these names label by label.
+struct CachePurge {
+    std::vector<DomainName> names;    // exactly these names
+    std::vector<DomainName> below;    // names strictly below these
+    std::vector<DomainName> subtrees; // these names and every name below them
+};
+
 // The answer cache (v3 spec §3.1). It holds at most `capacity` answers and
 // drops the least recently used one to make room; only lookup() and store()
 // count as a use. Expired answers are never returned, and are dropped when
@@ -124,6 +133,13 @@ public:
     // Increments the generation; part of every purge of shadowed answers
     // (v3 spec §3.3), even one that drops nothing.
     void advance_generation();
+
+    // Drops every answer `purge` names, whatever its type, and increments the
+    // generation under the same lock, even when nothing matches (v3 spec
+    // §3.3, §3.6). Returns how many answers were dropped. Call it after the
+    // change is visible to the DNS thread, so a query that started before it
+    // cannot store its reply afterwards.
+    std::size_t purge(const CachePurge& purge);
 
     // The unexpired answer for `question`, ready to serve; counts as a use.
     std::optional<CacheHit> lookup(const Question& question);
