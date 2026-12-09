@@ -100,4 +100,19 @@ struct UpstreamAnswer {
 // for a truncated or malformed header, question or answer record.
 std::expected<UpstreamAnswer, std::string> decode_answers(std::span<const std::uint8_t> reply);
 
+// A whole reply from an upstream resolver, as the cache keeps it (v3 spec
+// §3.1): records decoded like decode_answers does.
+struct UpstreamReply {
+    Header header;
+    Rcode rcode = Rcode::noerror; // the header's four bits plus an OPT's extended RCODE
+    std::vector<ResourceRecord> answers;
+    std::vector<ResourceRecord> authority;
+    std::size_t sections_size = 0; // wire bytes of the answer and authority sections
+};
+
+// Decodes every section of a reply. The additional section is only checked
+// for an OPT record's extended RCODE. An error for a truncated or malformed
+// message, or more than one OPT record.
+std::expected<UpstreamReply, std::string> decode_reply(std::span<const std::uint8_t> reply);
+
 } // namespace microdns

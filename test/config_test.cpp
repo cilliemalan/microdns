@@ -152,6 +152,41 @@ TEST(Config, ParsesQueryLogSize) {
     }
 }
 
+TEST(Config, CacheDefaults) {
+    auto config = Config::from_env(env({}));
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->cache_size, 10'000u);
+    EXPECT_EQ(config->cache_max_ttl, 300u);
+}
+
+TEST(Config, CacheSizeAcceptsZeroToOneMillion) {
+    auto off = Config::from_env(env({{"MICRODNS_CACHE_SIZE", "0"}}));
+    ASSERT_TRUE(off.has_value()) << off.error();
+    EXPECT_EQ(off->cache_size, 0u);
+
+    auto max = Config::from_env(env({{"MICRODNS_CACHE_SIZE", "1000000"}}));
+    ASSERT_TRUE(max.has_value()) << max.error();
+    EXPECT_EQ(max->cache_size, 1'000'000u);
+
+    for (const char* bad : {"", "-1", "1000001", "10k", " 5", "1.5"}) {
+        expect_error({{"MICRODNS_CACHE_SIZE", bad}}, "MICRODNS_CACHE_SIZE");
+    }
+}
+
+TEST(Config, CacheMaxTtlAcceptsOneToOneDay) {
+    auto min = Config::from_env(env({{"MICRODNS_CACHE_MAX_TTL", "1"}}));
+    ASSERT_TRUE(min.has_value()) << min.error();
+    EXPECT_EQ(min->cache_max_ttl, 1u);
+
+    auto max = Config::from_env(env({{"MICRODNS_CACHE_MAX_TTL", "86400"}}));
+    ASSERT_TRUE(max.has_value()) << max.error();
+    EXPECT_EQ(max->cache_max_ttl, 86'400u);
+
+    for (const char* bad : {"", "0", "-1", "86401", "5m", " 5", "99999999999999999999999"}) {
+        expect_error({{"MICRODNS_CACHE_MAX_TTL", bad}}, "MICRODNS_CACHE_MAX_TTL");
+    }
+}
+
 std::vector<std::string> zone_names(const Config& config) {
     std::vector<std::string> names;
     for (const auto& zone : config.zones) {

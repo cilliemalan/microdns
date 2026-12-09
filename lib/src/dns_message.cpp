@@ -143,6 +143,52 @@ std::vector<std::uint8_t> encode_query(std::uint16_t id, const Question& questio
     return writer.take();
 }
 
+namespace {
+
+// Reads one record with its RDATA expanded (see expand_rdata).
+std::expected<ResourceRecord, std::string> read_full_record(ByteReader& reader) {
+    auto name = decode_name(reader);
+    if (!name) {
+        return std::unexpected(std::move(name.error()));
+    }
+    auto type = reader.u16();
+    auto rrclass = reader.u16();
+    auto ttl = reader.u32();
+    auto rdlength = reader.u16();
+    if (!type || !rrclass || !ttl || !rdlength) {
+        return std::unexpected("resource record is truncated");
+    }
+    auto rdata = expand_rdata(reader, *type, *rdlength);
+    if (!rdata) {
+        return std::unexpected(std::move(rdata.error()));
+    }
+    return ResourceRecord{std::move(*name), *ttl, OpaqueData{*type, *rrclass, std::move(*rdata)}};
+}
+
+std::expected<void, std::string> read_records(ByteReader& reader, unsigned count,
+                                              std::vector<ResourceRecord>& records) {
+    records.reserve(count);
+    for (unsigned i = 0; i < count; ++i) {
+        auto record = read_full_record(reader);
+        if (!record) {
+            return std::unexpected(std::move(record.error()));
+        }
+        records.push_back(std::move(*record));
+    }
+    return {};
+}
+
+std::expected<void, std::string> skip_questions(ByteReader& reader, unsigned count) {
+    for (unsigned i = 0; i < count; ++i) {
+        if (auto question = decode_question(reader); !question) {
+            return std::unexpected("question: " + question.error());
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 std::expected<UpstreamAnswer, std::string> decode_answers(std::span<const std::uint8_t> reply) {
     ByteReader reader(reply);
     const auto header = decode_header(reader);
@@ -150,32 +196,52 @@ std::expected<UpstreamAnswer, std::string> decode_answers(std::span<const std::u
         return std::unexpected("header is truncated");
     }
     UpstreamAnswer answer{*header, {}};
-    for (unsigned i = 0; i < header->qdcount; ++i) {
-        if (auto question = decode_question(reader); !question) {
-            return std::unexpected("question: " + question.error());
-        }
+    if (auto skipped = skip_questions(reader, header->qdcount); !skipped) {
+        return std::unexpected(std::move(skipped.error()));
     }
-    answer.records.reserve(header->ancount);
-    for (unsigned i = 0; i < header->ancount; ++i) {
-        auto name = decode_name(reader);
-        if (!name) {
-            return std::unexpected(std::move(name.error()));
-        }
-        auto type = reader.u16();
-        auto rrclass = reader.u16();
-        auto ttl = reader.u32();
-        auto rdlength = reader.u16();
-        if (!type || !rrclass || !ttl || !rdlength) {
-            return std::unexpected("resource record is truncated");
-        }
-        auto rdata = expand_rdata(reader, *type, *rdlength);
-        if (!rdata) {
-            return std::unexpected(std::move(rdata.error()));
-        }
-        answer.records.push_back(
-            ResourceRecord{std::move(*name), *ttl, OpaqueData{*type, *rrclass, std::move(*rdata)}});
+    if (auto read = read_records(reader, header->ancount, answer.records); !read) {
+        return std::unexpected(std::move(read.error()));
     }
     return answer;
+}
+
+std::expected<UpstreamReply, std::string> decode_reply(std::span<const std::uint8_t> reply) {
+    ByteReader reader(reply);
+    const auto header = decode_header(reader);
+    if (!header) {
+        return std::unexpected("header is truncated");
+    }
+    UpstreamReply decoded;
+    decoded.header = *header;
+    if (auto skipped = skip_questions(reader, header->qdcount); !skipped) {
+        return std::unexpected(std::move(skipped.error()));
+    }
+    const std::size_t sections_start = reader.position();
+    if (auto read = read_records(reader, header->ancount, decoded.answers); !read) {
+        return std::unexpected("answer: " + read.error());
+    }
+    if (auto read = read_records(reader, header->nscount, decoded.authority); !read) {
+        return std::unexpected("authority: " + read.error());
+    }
+    decoded.sections_size = reader.position() - sections_start;
+    std::uint16_t extended = 0;
+    bool seen_opt = false;
+    for (unsigned i = 0; i < header->arcount; ++i) {
+        auto record = read_record(reader);
+        if (!record) {
+            return std::unexpected("additional: " + record.error());
+        }
+        if (record->type != type_opt) {
+            continue;
+        }
+        if (seen_opt) {
+            return std::unexpected("more than one OPT record");
+        }
+        seen_opt = true;
+        extended = Edns::from_fields(record->rrclass, record->ttl).extended_rcode;
+    }
+    decoded.rcode = static_cast<Rcode>(static_cast<std::uint16_t>((extended << 4) | header->rcode));
+    return decoded;
 }
 
 ParsedQuery parse_query(std::span<const std::uint8_t> packet) {

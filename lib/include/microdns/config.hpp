@@ -48,9 +48,17 @@ struct Config {
     // MICRODNS_UPSTREAM: upstream resolvers in the order they are tried.
     // Unset or empty means none, which disables forwarding.
     std::vector<Upstream> upstreams;
+    // MICRODNS_CACHE_SIZE: cached answers kept (v3 spec §5); 0 disables the cache.
+    std::size_t cache_size = default_cache_size;
+    // MICRODNS_CACHE_MAX_TTL: the longest a cached answer lives, in seconds.
+    std::uint32_t cache_max_ttl = default_cache_max_ttl;
 
     static constexpr std::size_t default_query_log_size = 1000;
     static constexpr std::size_t max_query_log_size = 1'000'000;
+    static constexpr std::size_t default_cache_size = 10'000;
+    static constexpr std::size_t max_cache_size = 1'000'000;
+    static constexpr std::uint32_t default_cache_max_ttl = 300;
+    static constexpr std::uint32_t max_cache_max_ttl = 86'400;
 
     // The address the HTTP API listens on.
     const std::string& http_bind() const { return http_bind_address ? *http_bind_address : bind_address; }

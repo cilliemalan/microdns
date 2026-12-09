@@ -40,6 +40,9 @@ std::vector<std::string> startup_log_lines(const Config& config, std::uint16_t d
         config.query_log_size > 0
             ? std::format("query log api enabled ({} entries)", config.query_log_size)
             : std::string("query log api disabled"),
+        config.cache_size > 0 ? std::format("cache enabled ({} answers, max ttl {}s)", config.cache_size,
+                                            config.cache_max_ttl)
+                              : std::string("cache disabled"),
         std::format("zones: {}", zone_list.empty() ? "none" : zone_list),
         std::format("upstreams: {}", upstream_list.empty() ? "none" : upstream_list),
     };

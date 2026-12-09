@@ -22,6 +22,21 @@ std::expected<std::uint16_t, std::string> parse_port(std::string_view name, cons
     return static_cast<std::uint16_t>(value);
 }
 
+// An unsigned integer from `min` to `max`, digits only.
+std::expected<std::uint64_t, std::string> parse_bounded(std::string_view name, std::string_view what,
+                                                        const std::string& text, std::uint64_t min,
+                                                        std::uint64_t max) {
+    std::uint64_t value = 0;
+    const char* first = text.data();
+    const char* last = first + text.size();
+    auto [ptr, ec] = std::from_chars(first, last, value);
+    if (text.empty() || ec != std::errc{} || ptr != last || value < min || value > max) {
+        return std::unexpected(std::format("{}: invalid {} '{}' (expected an integer from {} to {})", name,
+                                           what, text, min, max));
+    }
+    return value;
+}
+
 bool is_ip_literal(const std::string& text) {
     in_addr v4{};
     in6_addr v6{};
@@ -220,6 +235,16 @@ std::expected<Config, std::string> Config::from_env(const Getter& get) {
                 *value, max_query_log_size));
         }
         config.query_log_size = size;
+    }
+    if (auto value = get("MICRODNS_CACHE_SIZE")) {
+        auto size = parse_bounded("MICRODNS_CACHE_SIZE", "size", *value, 0, max_cache_size);
+        if (!size) return std::unexpected(size.error());
+        config.cache_size = static_cast<std::size_t>(*size);
+    }
+    if (auto value = get("MICRODNS_CACHE_MAX_TTL")) {
+        auto ttl = parse_bounded("MICRODNS_CACHE_MAX_TTL", "TTL", *value, 1, max_cache_max_ttl);
+        if (!ttl) return std::unexpected(ttl.error());
+        config.cache_max_ttl = static_cast<std::uint32_t>(*ttl);
     }
     if (auto value = get("MICRODNS_ZONES")) {
         auto zones = parse_zones(*value);

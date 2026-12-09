@@ -1,5 +1,6 @@
 add_library(microdns STATIC
     src/answer.cpp
+    src/cache.cpp
     src/config.cpp
     src/api.cpp
     src/dns_header.cpp

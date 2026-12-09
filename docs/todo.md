@@ -12,12 +12,12 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 2: Cache core (§3.1)
 
-- [ ] `Cache` keyed by name (normalised as the query log does) and type, driven by a clock so it runs in unit tests: store, look up, expire; a store replaces an existing key.
-- [ ] Classification: negative is NXDOMAIN, or NOERROR with no answer of the query type after following CNAMEs; everything else that is NOERROR is positive.
-- [ ] Lifetime rules: lowest answer TTL for positive answers; for negative ones the lowest of the answer TTLs, the SOA TTL and MINIMUM; the cap; nothing cached at 0, for a negative answer without an SOA, or over 8192 bytes.
-- [ ] Size limit with least-recently-used eviction; listing does not count as a use.
-- [ ] Serving: TTLs reduced by elapsed seconds and clamped to `remaining`, the client's ID and question, RD copied, RA=1, AA=0, AD=0, CD=0, OPT rebuilt, truncation to the client's limit.
-- [ ] `MICRODNS_CACHE_SIZE` (0–1000000) and `MICRODNS_CACHE_MAX_TTL` (1–86400) parsing and validation; startup log shows both.
+- [x] `Cache` keyed by name (normalised as the query log does) and type, driven by a clock so it runs in unit tests: store, look up, expire; a store replaces an existing key.
+- [x] Classification: negative is NXDOMAIN, or NOERROR with no answer of the query type after following CNAMEs; everything else that is NOERROR is positive.
+- [x] Lifetime rules: lowest answer TTL for positive answers; for negative ones the lowest of the answer TTLs, the SOA TTL and MINIMUM; the cap; nothing cached at 0, for a negative answer without an SOA, or over 8192 bytes.
+- [x] Size limit with least-recently-used eviction; listing does not count as a use.
+- [x] Serving: TTLs reduced by elapsed seconds and clamped to `remaining`, the client's ID and question, RD copied, RA=1, AA=0, AD=0, CD=0, OPT rebuilt, truncation to the client's limit.
+- [x] `MICRODNS_CACHE_SIZE` (0–1000000) and `MICRODNS_CACHE_MAX_TTL` (1–86400) parsing and validation; startup log shows both.
 
 ## Phase 3: Cache on the DNS thread (§3.2, §3.5, §3.6)
 

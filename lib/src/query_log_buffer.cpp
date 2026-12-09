@@ -31,6 +31,8 @@ bool matches(const QueryLogEntry& entry, const QueryLogFilter& filter) {
 
 } // namespace
 
+std::string query_log_name(const WireName& name) { return lowercase(name.to_text()); }
+
 QueryLogEntry make_query_log_entry(std::chrono::system_clock::time_point time, std::string client,
                                    Transport transport, const HandledPacket& handled) {
     QueryLogEntry entry;
@@ -38,7 +40,7 @@ QueryLogEntry make_query_log_entry(std::chrono::system_clock::time_point time, s
     entry.client = std::move(client);
     entry.transport = transport;
     if (handled.question) {
-        entry.name = lowercase(handled.question->name.to_text());
+        entry.name = query_log_name(handled.question->name);
         entry.type = handled.question->type;
     }
     entry.rcode = handled.rcode;

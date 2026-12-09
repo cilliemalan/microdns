@@ -10,6 +10,7 @@
 
 #include "microdns/dns_header.hpp"
 #include "microdns/query_handler.hpp"
+#include "microdns/wire_name.hpp"
 
 namespace microdns {
 
@@ -70,6 +71,9 @@ private:
     std::size_t oldest_ = 0;             // index of the oldest entry when full
     std::uint64_t next_seq_ = 1;         // guarded by mutex_
 };
+
+// A question name as the query log shows it: to_text() ASCII lowercased.
+std::string query_log_name(const WireName& name);
 
 // The entry's normalised-name form of an API name filter: ASCII lowercased,
 // one trailing dot removed (except for the root "."). nullopt for empty text.
