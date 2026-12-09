@@ -13,6 +13,51 @@ export interface Zone {
 
 export interface Health {
   status: string
+  started: string
+  upstreams: string[]
+  cache_size: number
+  query_log_size: number
+}
+
+export const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR"] as const
+export type RecordType = (typeof recordTypes)[number]
+
+// The type-specific fields of each record type (v1 §3.1, v2 §3.1).
+export type RecordData =
+  | { type: "A" | "AAAA"; address: string }
+  | { type: "CNAME" | "PTR"; target: string }
+  | { type: "TXT"; text: string }
+  | { type: "MX"; preference: number; exchange: string }
+  | { type: "SRV"; priority: number; weight: number; port: number; target: string }
+
+export type NewRecord = { name: string; ttl?: number; owner?: string } & RecordData
+export type DnsRecord = NewRecord & { id: string; ttl: number }
+
+// A record in a cached answer: `/records` fields, or RFC 3597 hex (v3 §3.4).
+export type CachedRecord =
+  | ({ name: string; ttl: number } & RecordData)
+  | { name: string; type: string; ttl: number; data: string }
+
+export interface CachedAnswer {
+  name: string
+  type: string
+  rcode: string
+  records: CachedRecord[]
+  ttl: number
+  remaining: number
+  cached: string
+}
+
+export interface QueryEntry {
+  seq: number
+  time: string
+  client: string
+  proto: "udp" | "tcp"
+  name: string
+  type: string
+  rcode: string
+  answers: number
+  source: "local" | "forwarded" | "cached"
 }
 
 export function apiKey(): string | null {

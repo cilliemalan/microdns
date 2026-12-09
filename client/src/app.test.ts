@@ -4,7 +4,7 @@ import { settle } from "@ui-sdk/core/testing"
 import { afterEach, expect, test, vi } from "vitest"
 
 import { mountApp } from "./app.ts"
-import { fakeServer } from "./test/server.ts"
+import { type FakeServer, fakeServer } from "./test/server.ts"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -49,7 +49,7 @@ test("without a key, the overview shows health and the zone count", async () => 
 })
 
 test("a stopped DNS thread shows as unhealthy", async () => {
-  fakeServer({ health: { status: 503, body: { status: "dns stopped" } } })
+  fakeServer({ health: { status: "dns stopped" } })
   mount()
 
   const view = await overview()
@@ -133,7 +133,7 @@ test("a kept key skips the form, and forgetting it brings the form back", async 
 })
 
 test("an API failure shows the error, and Try again recovers", async () => {
-  const server = { failZones: true }
+  const server: FakeServer = { fail: ["/zones"] }
   fakeServer(server)
   const user = userEvent.setup()
   mount()
@@ -142,7 +142,7 @@ test("an API failure shows the error, and Try again recovers", async () => {
   expect(within(alert).getByRole("heading", { name: "Cannot reach the API" })).toBeTruthy()
   expect(alert.textContent).toContain("/zones: 500")
 
-  server.failZones = false
+  server.fail = []
   await user.click(within(alert).getByRole("button", { name: "Try again" }))
   expect(await overview()).toBeTruthy()
 })
