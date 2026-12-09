@@ -82,8 +82,11 @@ prints an error and exits with status 2.
 | `MICRODNS_QUERY_LOG_SIZE` | `1000` | Entries kept in memory for `GET /queries` (up to 1000000). `0` disables the query log API. |
 | `MICRODNS_ZONES` | unset | Comma-separated config zones, e.g. `test,internal`. See [Zones](#zones). |
 | `MICRODNS_UPSTREAM` | unset | Comma-separated upstream resolvers, e.g. `1.1.1.1,[2606:4700:4700::1111]:53`. Unset disables forwarding. See [Forwarding](#forwarding). |
+| `MICRODNS_CACHE_SIZE` | `10000` | Maximum number of cached answers (up to 1000000). `0` disables the cache. See [Cache](#cache). |
+| `MICRODNS_CACHE_MAX_TTL` | `300` | Upper limit, in seconds, on how long a cached answer lives (1–86400). |
 
-The startup log lists the DNS and HTTP addresses, the zones and the upstreams.
+The startup log lists the DNS and HTTP addresses, the zones, the upstreams and
+the cache settings.
 
 ### Persistence
 
@@ -105,6 +108,20 @@ by uid 65534 (for example `sudo chown 65534:65534 ./data`).
 The web UI is served on the HTTP port, at `http://<host>:8080/`. When
 `MICRODNS_API_KEY` is set, the page asks for the key and keeps it in the
 browser tab's session storage; the page itself loads without it.
+
+The header shows DNS health, the upstreams, and whether the cache and the query
+log are on. Four views, each a link you can bookmark with its filters
+(`#/records?name=web&type=A`):
+
+| View | What it does |
+|---|---|
+| Records (`#/records`) | Lists every record, filtered by name, type and owner, refreshed every 2 s. Add, edit and delete records, or delete an owner's records or all of them. |
+| Cache (`#/cache`) | Lists cached answers with a live TTL countdown. Evict one, flush the whole cache, or **Make local** to pin a cached answer's records as local records. |
+| Query log (`#/queries`) | Shows queries as they arrive, newest first, with pause and filters. **Add record…** on a forwarded or cached query opens the add dialog with its name and type. |
+| Zones (`#/zones`) | Lists zones; add and delete API zones. Config zones are read-only. |
+
+Polling pauses while the browser tab is hidden. Every control is a named ui-sdk
+part, so the page can be driven by an agent through `createAgent`.
 
 To work on it, run microdns, then start Vite's dev server, which forwards API
 calls to `http://localhost:8080` (set `MICRODNS_API` to change that):
@@ -158,16 +175,31 @@ curl -s -X PUT "$API/records?name=web.example.test&type=A" -H "$AUTH" \
 # List (filters: name, type, owner), get and delete
 curl -s "$API/records?name=example.test&type=MX" -H "$AUTH"
 curl -s $API/records/1 -H "$AUTH"
+
+# Edit one record in place; it keeps its id. name and type must match the stored
+# record (400 otherwise); a missing ttl is 0 and a missing owner clears it.
+# 404 for an unknown id, 409 when it would duplicate another record in its set
+curl -s -X PUT $API/records/1 -H "$AUTH" -H 'Content-Type: application/json' \
+    -d '{"name": "web.example.test", "type": "A", "address": "10.0.0.8", "ttl": 60}'
 curl -s -X DELETE $API/records/1 -H "$AUTH"
 curl -s -X DELETE "$API/records?owner=deploy-42" -H "$AUTH"
 curl -s -X DELETE "$API/records?all=true" -H "$AUTH"
 
-# Liveness (never needs the key); 503 {"status": "dns stopped"} if the DNS thread has died
+# Liveness (never needs the key); 503 {"status": "dns stopped", ...} if the DNS thread has died
 curl -s $API/healthz
 ```
 
 A CNAME conflict (a CNAME next to other records at the same name) returns 409
-and changes nothing, for both `POST` and `PUT`.
+and changes nothing, for `POST` and both forms of `PUT`.
+
+`/healthz` also reports the configuration the web UI needs, on 200 and 503
+alike. `started` is fixed for the life of the process, so a new value means
+microdns restarted; `upstreams` is empty when forwarding is off:
+
+```json
+{"status": "ok", "started": "2026-12-09T10:00:00.000Z", "upstreams": ["1.1.1.1:53", "8.8.8.8:53"],
+ "cache_size": 10000, "query_log_size": 1000}
+```
 
 Then resolve with any DNS client:
 
@@ -225,8 +257,7 @@ field. This log is independent of `MICRODNS_LOG_QUERIES`.
 With `MICRODNS_UPSTREAM` set, names microdns has no answer for, outside every
 zone, are forwarded to the upstreams in list order. Each upstream gets 2 seconds
 over UDP, plus 2 more over TCP if its reply was truncated; when all fail the
-client gets SERVFAIL. Replies are relayed as received and nothing is cached.
-Responses have RA=1 when an upstream is configured.
+client gets SERVFAIL. Responses have RA=1 when an upstream is configured.
 
 Local records always win. A local CNAME that points at a non-local name is
 followed upstream, and the upstream's answer is appended to the local chain.
@@ -234,6 +265,47 @@ followed upstream, and the upstream's answer is appended to the local chain.
 Upstreams must be IP literals with an optional port (`1.1.1.1`,
 `1.1.1.1:5353`, `[2606:4700:4700::1111]:53`): the image has no `resolv.conf`,
 so microdns does not inherit the host's resolvers.
+
+### Cache
+
+Upstream answers are cached in memory, keyed by name and type, so a repeated
+query is answered without asking the upstream. A positive answer lives for its
+lowest answer TTL; a negative one (NXDOMAIN, or NODATA) only when the upstream
+sent an SOA, for the lowest of its answer TTLs, the SOA TTL and the SOA's
+MINIMUM. Lifetimes are capped at `MICRODNS_CACHE_MAX_TTL`. SERVFAIL, timeouts,
+truncated replies and answers over 8192 bytes are never cached. When the cache
+is full the least recently served answer is dropped.
+
+Served answers have their TTLs counted down by the time spent in the cache.
+Queries with DO or CD set and ANY queries bypass the cache entirely. A local
+CNAME pointing at a forwarded name uses the cache for its target.
+
+Local records and zones always win: adding a record or a zone drops every
+cached answer it shadows (the record's name for every type, names under a new
+wildcard, names at or below a new zone), and a reply that was in flight while
+records changed is not cached.
+
+```sh
+# Unexpired cached answers, sorted by name then type. Filters: name, type
+curl -s "$API/cache?name=example.com" -H "$AUTH"
+# Drop matching cached answers; no filters empties the cache. {"deleted": <n>}
+curl -s -X DELETE "$API/cache?name=example.com&type=A" -H "$AUTH"
+curl -s -X DELETE $API/cache -H "$AUTH"
+```
+
+A cached answer looks like:
+
+```json
+{"name": "example.com", "type": "A", "rcode": "NOERROR",
+ "records": [{"name": "example.com", "type": "A", "ttl": 300, "address": "93.184.215.14"}],
+ "ttl": 300, "remaining": 212, "cached": "2026-12-09T10:15:30.123Z"}
+```
+
+`records` is the answer section with the TTLs the upstream sent, in the same
+fields as `/records` where those can express the data; anything else is
+`{"name": ..., "type": "<name or TYPEnnn>", "ttl": ..., "data": "<RFC 3597 hex>"}`.
+`ttl` is the capped lifetime and `remaining` the seconds left. With
+`MICRODNS_CACHE_SIZE=0` both endpoints return 404.
 
 ## Using microdns as a container's resolver
 

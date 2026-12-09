@@ -72,8 +72,8 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 9: Shipping
 
-- [ ] README: the cache, the cache API, `PUT /records/{id}`, the health fields, the new variables and the web UI's views.
-- [ ] CLAUDE.md: anything new about the client's structure.
+- [x] README: the cache, the cache API, `PUT /records/{id}`, the health fields, the new variables and the web UI's views.
+- [x] CLAUDE.md: anything new about the client's structure.
 - [ ] `docker build -t microdns .` passes.
 - [ ] Manual smoke test in a browser against the container with a real upstream; bump the project version to 3.0.0.
 - [ ] Release `v3.0.0` (done by the maintainer).
