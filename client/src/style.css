@@ -114,3 +114,52 @@ body {
   margin: 0;
   font-size: 1rem;
 }
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: calc(var(--ui-spacing) * 4);
+  align-self: stretch;
+}
+
+.panel .filters ui-field {
+  align-self: auto;
+  min-width: 12rem;
+}
+
+.select-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--ui-spacing) * 1);
+}
+
+.view-body {
+  align-self: stretch;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.data-table th,
+.data-table td {
+  padding: calc(var(--ui-spacing) * 2) calc(var(--ui-spacing) * 3);
+  border-block-end: 1px solid var(--ui-border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.data-table th {
+  color: var(--ui-muted-foreground);
+  font-weight: 600;
+}
+
+.data-table td:first-child,
+.data-table td:nth-child(3) {
+  font-family: var(--ui-font-mono);
+  overflow-wrap: anywhere;
+}

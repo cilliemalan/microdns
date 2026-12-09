@@ -254,23 +254,23 @@ test("a failed request shows an error in its view, and Try again recovers", asyn
 })
 
 test("a server restart refetches the shown view", async () => {
-  const server: FakeServer = {}
+  const server: FakeServer = { zones: [] }
   const seen = fakeServer(server)
-  mount()
+  mount("#/zones")
 
-  const records = await view("Records")
-  await records.findByText("0 records")
+  const zones = await view("Zones")
+  await zones.findByText("0 zones")
   await vi.waitFor(() => expect(status("DNS").textContent).toBe("ok"))
-  const fetches = () => seen.filter((request) => request.path === "/records").length
-  expect(fetches()).toBe(1)
+  const fetches = () => seen.filter((request) => request.path === "/zones").length
+  const before = fetches()
 
   await revisit()
   await vi.waitFor(() => expect(seen.filter((r) => r.path === "/healthz").length).toBe(2))
-  expect(fetches()).toBe(1)
+  expect(fetches()).toBe(before)
 
-  server.records!.push({ id: "1", name: "web.test", type: "A", ttl: 0, address: "10.0.0.1" })
+  server.zones!.push({ name: "test", source: "config" })
   server.health = { started: "2026-12-09T11:00:00.000Z" }
   await revisit()
-  expect(await screen.findByText("1 record")).toBeTruthy()
-  expect(fetches()).toBe(2)
+  expect(await screen.findByText("1 zone")).toBeTruthy()
+  expect(fetches()).toBe(before + 1)
 })

@@ -1,6 +1,6 @@
-import "@ui-sdk/web/button"
-
-import { getCache, getQueries, getRecords, getZones, HttpError, Unauthorized } from "./api.ts"
+import { getCache, getQueries, getZones, HttpError, Unauthorized } from "./api.ts"
+import { showError } from "./error.ts"
+import { recordsView } from "./records.ts"
 import type { ViewName } from "./router.ts"
 
 export interface ViewContext {
@@ -61,25 +61,6 @@ function listView({ title, load, count, disabled }: ListView): View {
   }
 }
 
-export function showError(
-  container: HTMLElement,
-  heading: string,
-  error: unknown,
-  retry: () => void,
-): void {
-  container.innerHTML = `
-    <div class="error" role="alert">
-      <h3></h3>
-      <p class="muted" data-message></p>
-      <ui-button><button type="button">Try again</button></ui-button>
-    </div>
-  `
-  container.querySelector("h3")!.textContent = heading
-  container.querySelector<HTMLElement>("[data-message]")!.textContent =
-    error instanceof Error ? error.message : String(error)
-  container.querySelector("button")!.addEventListener("click", () => retry())
-}
-
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export const viewTitles: Record<ViewName, string> = {
@@ -90,11 +71,7 @@ export const viewTitles: Record<ViewName, string> = {
 }
 
 export const viewsByName: Record<ViewName, View> = {
-  records: listView({
-    title: viewTitles.records,
-    load: getRecords,
-    count: (n) => plural(n, "record", "records"),
-  }),
+  records: recordsView,
   cache: listView({
     title: viewTitles.cache,
     load: getCache,
