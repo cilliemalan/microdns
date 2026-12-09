@@ -1,64 +1,132 @@
 import "@ui-sdk/web/button"
 import "@ui-sdk/web/field"
 import "@ui-sdk/web/password-input"
+import "@ui-sdk/web/tabs"
 
-import { apiKey, forgetApiKey, getHealth, getZones, setApiKey, Unauthorized } from "./api.ts"
+import { forgetApiKey, getZones, setApiKey, Unauthorized } from "./api.ts"
+import { mountHeader } from "./header.ts"
+import { formatRoute, parseRoute, type ViewName, views } from "./router.ts"
+import { viewsByName, viewTitles } from "./views.ts"
 
-export function mountApp(root: HTMLElement): void {
+// Returns a function that stops the page's polling and listeners.
+export function mountApp(root: HTMLElement): () => void {
   root.innerHTML = `
-    <header class="app-header">
-      <h1>microdns</h1>
-    </header>
-    <main class="app-main" aria-live="polite"></main>
+    <header class="app-header"></header>
+    <main class="app-main" aria-live="polite">
+      <div data-key-form></div>
+      <ui-tabs class="app-views" aria-label="Views" hidden>
+        <ui-tabs-list aria-label="Views">
+          ${views
+            .map(
+              (view) => `
+          <ui-tabs-tab value="${view}"><a href="${formatRoute(view)}">${viewTitles[view]}</a></ui-tabs-tab>`,
+            )
+            .join("")}
+        </ui-tabs-list>
+        ${views.map((view) => `<ui-tabs-panel value="${view}"></ui-tabs-panel>`).join("")}
+      </ui-tabs>
+    </main>
   `
-  void show(root.querySelector<HTMLElement>(".app-main")!)
-}
+  const keyForm = root.querySelector<HTMLElement>("[data-key-form]")!
+  const tabs = root.querySelector("ui-tabs")!
+  let stopView: (() => void) | undefined
+  let viewShown = false
+  let unmounted = false
 
-async function show(main: HTMLElement): Promise<void> {
-  main.innerHTML = `<p class="muted">Loading…</p>`
-  try {
-    const [health, zones] = await Promise.all([getHealth(), getZones()])
-    showOverview(main, health.status, zones.length)
-  } catch (error) {
-    if (error instanceof Unauthorized) {
-      showKeyForm(main)
-    } else {
-      showError(main, error)
+  // A link navigates by itself; an agent selects the tab without a click.
+  tabs.addEventListener("valuechange", (event) => {
+    const view = event.detail.value as ViewName | null
+    if (view !== null && parseRoute(location.hash).view !== view) {
+      location.hash = formatRoute(view)
     }
+  })
+
+  const stop = () => {
+    stopView?.()
+    stopView = undefined
+    viewShown = false
+    for (const panel of tabs.querySelectorAll("ui-tabs-panel")) {
+      panel.replaceChildren()
+    }
+  }
+
+  const showView = () => {
+    stop()
+    const route = parseRoute(location.hash)
+    keyForm.replaceChildren()
+    tabs.value = route.view
+    tabs.hidden = false
+    viewShown = true
+    const panel = tabs.querySelector<HTMLElement>(`ui-tabs-panel[value="${route.view}"]`)!
+    stopView = viewsByName[route.view](panel, {
+      params: route.params,
+      unauthorized: () => {
+        forgetApiKey()
+        header.sync()
+        askForKey()
+      },
+    })
+  }
+
+  const askForKey = () => {
+    stop()
+    tabs.hidden = true
+    showKeyForm(keyForm, () => {
+      header.sync()
+      showView()
+    })
+  }
+
+  // The key form comes before any view when the server wants a key we lack.
+  const start = async () => {
+    stop()
+    try {
+      await getZones()
+    } catch (error) {
+      if (unmounted) {
+        return
+      }
+      if (error instanceof Unauthorized) {
+        forgetApiKey()
+        header.sync()
+        askForKey()
+        return
+      }
+    }
+    if (!unmounted) {
+      showView()
+    }
+  }
+
+  const header = mountHeader(root.querySelector<HTMLElement>(".app-header")!, {
+    onRestart: () => {
+      if (viewShown) {
+        showView()
+      }
+    },
+    onForget: () => {
+      forgetApiKey()
+      header.sync()
+      void start()
+    },
+  })
+
+  const hashchange = () => {
+    if (viewShown) {
+      showView()
+    }
+  }
+  window.addEventListener("hashchange", hashchange)
+  void start()
+  return () => {
+    unmounted = true
+    stop()
+    header.stop()
+    window.removeEventListener("hashchange", hashchange)
   }
 }
 
-function showOverview(main: HTMLElement, health: string, zoneCount: number): void {
-  main.innerHTML = `
-    <section class="panel" aria-labelledby="overview-title">
-      <h2 id="overview-title">Overview</h2>
-      <dl class="stats">
-        <div>
-          <dt>DNS</dt>
-          <dd data-health></dd>
-        </div>
-        <div>
-          <dt>Zones</dt>
-          <dd data-zones></dd>
-        </div>
-      </dl>
-      <ui-button hidden data-forget><button type="button">Forget API key</button></ui-button>
-    </section>
-  `
-  const healthValue = main.querySelector<HTMLElement>("[data-health]")!
-  healthValue.textContent = health
-  healthValue.toggleAttribute("data-ok", health === "ok")
-  main.querySelector<HTMLElement>("[data-zones]")!.textContent = String(zoneCount)
-
-  const forget = main.querySelector<HTMLElement>("[data-forget]")!
-  forget.hidden = apiKey() === null
-  forget.querySelector("button")!.addEventListener("click", () => {
-    forgetApiKey()
-    void show(main)
-  })
-}
-
-function showKeyForm(main: HTMLElement): void {
+function showKeyForm(main: HTMLElement, accepted: () => void): void {
   main.innerHTML = `
     <form class="panel" aria-labelledby="key-title" novalidate>
       <h2 id="key-title">API key required</h2>
@@ -92,13 +160,14 @@ function showKeyForm(main: HTMLElement): void {
     setApiKey(key)
     try {
       await getZones()
-      void show(main)
+      accepted()
     } catch (failure) {
-      forgetApiKey()
       if (!(failure instanceof Unauthorized)) {
-        showError(main, failure)
+        // The key may be right; the view shows the failure with a retry.
+        accepted()
         return
       }
+      forgetApiKey()
       field.invalid = true
       error.textContent = "That key was not accepted."
     }
@@ -112,17 +181,4 @@ function showKeyForm(main: HTMLElement): void {
   // Focusing before ui-field has connected its control drops the control's
   // valuechange events in jsdom; one task later it has.
   setTimeout(() => form.querySelector("input")!.focus())
-}
-
-function showError(main: HTMLElement, error: unknown): void {
-  main.innerHTML = `
-    <section class="panel" role="alert">
-      <h2>Cannot reach the API</h2>
-      <p class="muted" data-message></p>
-      <ui-button><button type="button">Try again</button></ui-button>
-    </section>
-  `
-  main.querySelector<HTMLElement>("[data-message]")!.textContent =
-    error instanceof Error ? error.message : String(error)
-  main.querySelector("button")!.addEventListener("click", () => void show(main))
 }

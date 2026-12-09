@@ -48,10 +48,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 ## Phase 6: Web UI shell (§7.1)
 
 - [x] Fake API in `client/src/test/server.ts`: cache endpoints, `PUT /records/{id}`, the health fields including `started`.
-- [ ] Hash router with `#/records`, `#/cache`, `#/queries`, `#/zones`, filters in the route, and a navigation bar.
-- [ ] Header: health, upstreams, cache and query log state, "Forget API key"; refreshed every 5 s; a changed `started` resets the query log and refetches the view.
-- [ ] Key form before any view, and on any 401; per-view error with retry.
-- [ ] Polling helper that pauses while the tab is hidden. Remove the Overview panel.
+- [x] Hash router with `#/records`, `#/cache`, `#/queries`, `#/zones`, filters in the route, and a navigation bar.
+- [x] Header: health, upstreams, cache and query log state, "Forget API key"; refreshed every 5 s; a changed `started` resets the query log and refetches the view.
+- [x] Key form before any view, and on any 401; per-view error with retry.
+- [x] Polling helper that pauses while the tab is hidden. Remove the Overview panel.
 
 ## Phase 7: Records and zones views (§7.2, §7.5)
 

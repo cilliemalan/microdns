@@ -9,7 +9,9 @@ body {
 
 .app-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: calc(var(--ui-spacing) * 6);
   padding: calc(var(--ui-spacing) * 3) calc(var(--ui-spacing) * 6);
   border-block-end: 1px solid var(--ui-border);
 }
@@ -21,7 +23,7 @@ body {
 }
 
 .app-main {
-  max-width: 40rem;
+  max-width: 72rem;
   margin: 0 auto;
   padding: calc(var(--ui-spacing) * 8) calc(var(--ui-spacing) * 6);
 }
@@ -50,31 +52,65 @@ body {
   color: var(--ui-muted-foreground);
 }
 
-.stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: calc(var(--ui-spacing) * 4);
-  align-self: stretch;
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--ui-spacing) * 2) calc(var(--ui-spacing) * 6);
   margin: 0;
-}
-
-.stats div {
-  padding: calc(var(--ui-spacing) * 4);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
-}
-
-.stats dt {
-  color: var(--ui-muted-foreground);
   font-size: 0.875rem;
 }
 
-.stats dd {
-  margin: calc(var(--ui-spacing) * 1) 0 0;
-  font-size: 1.5rem;
+.status dt {
+  color: var(--ui-muted-foreground);
+}
+
+.status dd {
+  margin: 0;
   font-weight: 600;
 }
 
-.stats dd:not([data-ok])[data-health] {
+.status [data-health]:not([data-ok]) {
   color: var(--ui-destructive);
+}
+
+.app-header ui-button {
+  margin-inline-start: auto;
+}
+
+.app-nav {
+  padding: 0 calc(var(--ui-spacing) * 6);
+  border-block-end: 1px solid var(--ui-border);
+}
+
+.app-nav ui-navigation-menu-list {
+  display: flex;
+  gap: calc(var(--ui-spacing) * 4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-nav a {
+  display: block;
+  padding: calc(var(--ui-spacing) * 3) 0;
+  color: var(--ui-muted-foreground);
+  text-decoration: none;
+  border-block-end: 2px solid transparent;
+}
+
+.app-nav [data-current] a {
+  color: var(--ui-foreground);
+  border-block-end-color: var(--ui-foreground);
+}
+
+.error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--ui-spacing) * 2);
+}
+
+.error h3 {
+  margin: 0;
+  font-size: 1rem;
 }

@@ -6,6 +6,15 @@ export class Unauthorized extends Error {
   }
 }
 
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(path: string, status: number, message: string) {
+    super(`${path}: ${status} ${message}`)
+    this.status = status
+  }
+}
+
 export interface Zone {
   name: string
   source: "api" | "config"
@@ -72,6 +81,18 @@ export function forgetApiKey(): void {
   sessionStorage.removeItem(keyStorage)
 }
 
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: unknown }
+    if (typeof body.error === "string") {
+      return body.error
+    }
+  } catch {
+    // Not JSON, such as a proxy's error page.
+  }
+  return response.statusText
+}
+
 async function request<T>(path: string): Promise<T> {
   const headers = new Headers({ Accept: "application/json" })
   const key = apiKey()
@@ -83,13 +104,25 @@ async function request<T>(path: string): Promise<T> {
     throw new Unauthorized()
   }
   if (!response.ok) {
-    throw new Error(`${path}: ${response.status} ${response.statusText}`)
+    throw new HttpError(path, response.status, await errorMessage(response))
   }
   return response.json() as Promise<T>
 }
 
 export function getZones(): Promise<Zone[]> {
   return request<Zone[]>("/zones")
+}
+
+export function getRecords(): Promise<DnsRecord[]> {
+  return request<DnsRecord[]>("/records")
+}
+
+export function getCache(): Promise<CachedAnswer[]> {
+  return request<CachedAnswer[]>("/cache")
+}
+
+export function getQueries(after?: number): Promise<QueryEntry[]> {
+  return request<QueryEntry[]>(after === undefined ? "/queries" : `/queries?after=${after}`)
 }
 
 // /healthz answers 503 with a status body when the DNS thread has stopped.
