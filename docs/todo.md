@@ -56,11 +56,11 @@ Work through the phases in order. Each step is small enough for one commit and i
 ## Phase 7: Records and zones views (§7.2, §7.5)
 
 - [x] Records table with per-type formatting, sorting and the three filters.
-- [ ] 2-second refresh that leaves a row being edited or deleted alone. (The 2-second refresh is in place; leaving rows alone comes with edit and delete.)
-- [ ] Add/edit dialog with per-type fields and inline server errors; a 404 on edit says the record is gone.
-- [ ] Row delete, delete owner's records and delete all, each confirmed.
+- [x] 2-second refresh that leaves a row being edited or deleted alone.
+- [x] Add/edit dialog with per-type fields and inline server errors; a 404 on edit says the record is gone.
+- [x] Row delete, delete owner's records and delete all, each confirmed.
 - [ ] Zones view: list, add, delete API zones; config zones read-only.
-- [ ] Agent tests for adding, editing and deleting a record, and for adding a zone.
+- [ ] Agent tests for adding, editing and deleting a record, and for adding a zone. (The record tests are in `records.test.ts`; adding a zone comes with the zones view.)
 
 ## Phase 8: Query log and cache views (§7.3, §7.4)
 

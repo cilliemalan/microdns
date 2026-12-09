@@ -8,10 +8,13 @@ export class Unauthorized extends Error {
 
 export class HttpError extends Error {
   readonly status: number
+  // The server's own message, such as "invalid IPv4 address".
+  readonly detail: string
 
-  constructor(path: string, status: number, message: string) {
-    super(`${path}: ${status} ${message}`)
+  constructor(path: string, status: number, detail: string) {
+    super(`${path}: ${status} ${detail}`)
     this.status = status
+    this.detail = detail
   }
 }
 
@@ -93,18 +96,26 @@ async function errorMessage(response: Response): Promise<string> {
   return response.statusText
 }
 
-async function request<T>(path: string): Promise<T> {
+async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const headers = new Headers({ Accept: "application/json" })
   const key = apiKey()
   if (key) {
     headers.set("Authorization", `Bearer ${key}`)
   }
-  const response = await fetch(path, { headers })
+  const init: RequestInit = { method, headers }
+  if (body !== undefined) {
+    headers.set("Content-Type", "application/json")
+    init.body = JSON.stringify(body)
+  }
+  const response = await fetch(path, init)
   if (response.status === 401) {
     throw new Unauthorized()
   }
   if (!response.ok) {
     throw new HttpError(path, response.status, await errorMessage(response))
+  }
+  if (response.status === 204) {
+    return undefined as T
   }
   return response.json() as Promise<T>
 }
@@ -115,6 +126,27 @@ export function getZones(): Promise<Zone[]> {
 
 export function getRecords(): Promise<DnsRecord[]> {
   return request<DnsRecord[]>("/records")
+}
+
+export function addRecord(record: NewRecord): Promise<DnsRecord> {
+  return request<DnsRecord>("/records", "POST", record)
+}
+
+export function updateRecord(id: string, record: NewRecord): Promise<DnsRecord> {
+  return request<DnsRecord>(`/records/${encodeURIComponent(id)}`, "PUT", record)
+}
+
+export function deleteRecord(id: string): Promise<void> {
+  return request<void>(`/records/${encodeURIComponent(id)}`, "DELETE")
+}
+
+// Deletes by owner, or every record with `all: "true"`.
+export async function deleteRecords(filter: { owner: string } | { all: "true" }): Promise<number> {
+  const result = await request<{ deleted: number }>(
+    `/records?${new URLSearchParams(filter)}`,
+    "DELETE",
+  )
+  return result.deleted
 }
 
 export function getCache(): Promise<CachedAnswer[]> {
