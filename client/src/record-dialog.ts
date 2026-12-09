@@ -257,7 +257,10 @@ export function createRecordDialog(host: HTMLElement, context: RecordDialogConte
     } else {
       content.removeAttribute("initial-focus")
     }
-    setItems(type, [...recordTypes])
+    // Setting them again on a reopened dialog briefly registers each type twice.
+    if (!type.items?.length) {
+      setItems(type, [...recordTypes])
+    }
     title.textContent = heading
     values = new Map(
       dataFields[record.type].map((field) => [

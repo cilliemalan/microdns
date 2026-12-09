@@ -222,3 +222,40 @@ body {
 .zones-table td:nth-child(3) {
   font-family: inherit;
 }
+
+.queries-table td:nth-child(3) {
+  font-family: inherit;
+}
+
+.queries-table td:nth-child(4) {
+  font-family: var(--ui-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.queries-table td:nth-child(4) button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 calc(var(--ui-spacing) * 2);
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.badge[data-source="local"] {
+  border-color: var(--ui-foreground);
+}
+
+.badge[data-source="cached"] {
+  background: var(--ui-muted);
+}

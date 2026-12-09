@@ -64,11 +64,11 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 8: Query log and cache views (§7.3, §7.4)
 
-- [ ] Query log table, newest first, polling `after=<seq>`, capped at 1000 rows; pause; filters; click a name to filter.
-- [ ] "Add record…" on non-local rows opens the add dialog with the name, and the type when supported; "Clear log" confirmed; disabled state.
+- [x] Query log table, newest first, polling `after=<seq>`, capped at 1000 rows; pause; filters; click a name to filter.
+- [x] "Add record…" on non-local rows opens the add dialog with the name, and the type when supported; "Clear log" confirmed; disabled state.
 - [ ] Cache table with a per-second TTL countdown, 5-second refresh, filters, and at most 500 rows shown with a "Showing 500 of N" note.
 - [ ] Evict; "Flush cache" of the whole cache, confirmed with the total count; Make local, confirmed with the records it adds; disabled states for no cache and no upstream.
-- [ ] Agent tests for Make local and for adding a record from the query log.
+- [ ] Agent tests for Make local and for adding a record from the query log. (The query log one is in `queries.test.ts`.)
 
 ## Phase 9: Shipping
 

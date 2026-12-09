@@ -92,7 +92,7 @@ const plural = (n: number) => `${n} ${n === 1 ? "record" : "records"}`
 
 export const describe = (record: DnsRecord) => `${record.name} ${record.type} ${formatData(record)}`
 
-const selectFilter = (label: string, placeholder: string, clear: string) => `
+export const selectFilter = (label: string, placeholder: string, clear: string) => `
   <ui-field>
     <ui-field-label>${label}</ui-field-label>
     <ui-select placeholder="${placeholder}">
@@ -105,7 +105,7 @@ const selectFilter = (label: string, placeholder: string, clear: string) => `
   </ui-field>
 `
 
-function button(text: string, label?: string): HTMLElement {
+export function button(text: string, label?: string): HTMLElement {
   const wrapper = document.createElement("ui-button")
   const element = document.createElement("button")
   element.type = "button"

@@ -165,6 +165,11 @@ export function getQueries(after?: number): Promise<QueryEntry[]> {
   return request<QueryEntry[]>(after === undefined ? "/queries" : `/queries?after=${after}`)
 }
 
+export async function clearQueries(): Promise<number> {
+  const result = await request<{ deleted: number }>("/queries", "DELETE")
+  return result.deleted
+}
+
 // /healthz answers 503 with a status body when the DNS thread has stopped.
 export async function getHealth(): Promise<Health> {
   const response = await fetch("/healthz", { headers: { Accept: "application/json" } })

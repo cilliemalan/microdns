@@ -1,5 +1,6 @@
-import { getCache, getQueries, HttpError, Unauthorized } from "./api.ts"
+import { getCache, HttpError, Unauthorized } from "./api.ts"
 import { showError } from "./error.ts"
+import { queriesView } from "./queries.ts"
 import { recordsView } from "./records.ts"
 import type { ViewName } from "./router.ts"
 import { zonesView } from "./zones.ts"
@@ -79,11 +80,6 @@ export const viewsByName: Record<ViewName, View> = {
     count: (n) => plural(n, "cached answer", "cached answers"),
     disabled: "The cache is disabled. Set MICRODNS_CACHE_SIZE to turn it on.",
   }),
-  queries: listView({
-    title: viewTitles.queries,
-    load: () => getQueries(),
-    count: (n) => plural(n, "query", "queries"),
-    disabled: "The query log is disabled. Set MICRODNS_QUERY_LOG_SIZE to turn it on.",
-  }),
+  queries: queriesView,
   zones: zonesView,
 }
