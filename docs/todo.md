@@ -74,6 +74,6 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 - [x] README: the cache, the cache API, `PUT /records/{id}`, the health fields, the new variables and the web UI's views.
 - [x] CLAUDE.md: anything new about the client's structure.
-- [ ] `docker build -t microdns .` passes.
-- [ ] Manual smoke test in a browser against the container with a real upstream; bump the project version to 3.0.0.
+- [x] `docker build -t microdns .` passes.
+- [x] Manual smoke test in a browser against the container with a real upstream; bump the project version to 3.0.0. (2026-12-09, `MICRODNS_UPSTREAM=1.1.1.1,8.8.8.8`, `MICRODNS_ZONES=example.test`, `MICRODNS_API_KEY` set, driven with Playwright: startup log shows 3.0.0 and the cache settings; a repeat query is `source=cached` over UDP and TCP with AD=0; zone NXDOMAIN is local; `/healthz` has the new fields; key form after the 401; header shows upstreams, cache and query log; cache view lists the answer with a counting-down TTL; Make local confirms the 2 records, empties the cache and the name is then answered locally with AA; query log shows forwarded/cached/local rows and Add record… pre-fills the name and type and the new record is served; editing a record in the records view takes effect; zones view shows the config zone read-only.)
 - [ ] Release `v3.0.0` (done by the maintainer).
