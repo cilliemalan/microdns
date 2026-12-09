@@ -1,4 +1,5 @@
 import { cacheView } from "./cache.ts"
+import { faultsView } from "./faults.ts"
 import { queriesView } from "./queries.ts"
 import { recordsView } from "./records.ts"
 import type { ViewName } from "./router.ts"
@@ -18,6 +19,7 @@ export const viewTitles: Record<ViewName, string> = {
   cache: "Cache",
   queries: "Query log",
   zones: "Zones",
+  faults: "Faults",
 }
 
 export const viewsByName: Record<ViewName, View> = {
@@ -25,4 +27,5 @@ export const viewsByName: Record<ViewName, View> = {
   cache: cacheView,
   queries: queriesView,
   zones: zonesView,
+  faults: faultsView,
 }

@@ -24,6 +24,7 @@ add_executable(microdns_tests
     dns_question_test.cpp
     dns_record_test.cpp
     domain_name_test.cpp
+    fault_set_test.cpp
     forwarder_test.cpp
     log_queue_test.cpp
     query_handler_test.cpp
@@ -49,6 +50,7 @@ add_executable(microdns_integration_tests
     integration/dns_client.cpp
     integration/dns_server_test.cpp
     integration/end_to_end_test.cpp
+    integration/fault_test.cpp
     integration/forwarding_test.cpp
     integration/http_client.cpp
     integration/http_server_test.cpp

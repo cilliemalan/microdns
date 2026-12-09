@@ -110,7 +110,7 @@ The web UI is served on the HTTP port, at `http://<host>:8080/`. When
 browser tab's session storage; the page itself loads without it.
 
 The header shows DNS health, the upstreams, and whether the cache and the query
-log are on. Four views, each a link you can bookmark with its filters
+log are on. Five views, each a link you can bookmark with its filters
 (`#/records?name=web&type=A`):
 
 | View | What it does |
@@ -119,6 +119,7 @@ log are on. Four views, each a link you can bookmark with its filters
 | Cache (`#/cache`) | Lists cached answers with a live TTL countdown. Evict one, flush the whole cache, or **Make local** to pin a cached answer's records as local records. |
 | Query log (`#/queries`) | Shows queries as they arrive, newest first, with pause and filters. **Add record…** on a forwarded or cached query opens the add dialog with its name and type. |
 | Zones (`#/zones`) | Lists zones; add and delete API zones. Config zones are read-only. |
+| Faults (`#/faults`) | Lists faults; add one, delete one, or delete them all. |
 
 Polling pauses while the browser tab is hidden. Every control is a named ui-sdk
 part, so the page can be driven by an agent through `createAgent`.
@@ -227,6 +228,32 @@ curl -s -X DELETE $API/zones/example.test -H "$AUTH"   # 204; 409 for a config z
 The synthesized SOA has MNAME `ns.<zone>`, RNAME `hostmaster.<zone>`, serial 1
 and TTL 0. There are no NS records.
 
+### Faults
+
+A fault makes queries for one name, or one name and type, fail, so a client's
+temporary-error paths (retries, deferrals, SPF `temperror`) can be tested.
+`servfail` answers SERVFAIL; `drop` sends no response at all, so the client
+times out (over TCP the connection stays open and later queries on it are
+answered). Faults are checked before records, wildcards, zones, the cache and
+the upstream, and match only their exact name (not names below it, nor a name
+reached through a CNAME). They are kept in memory only, are not records, and
+are lost on restart.
+
+```sh
+# type is optional (any type name, such as MX or TYPE52; leave it out for every type)
+curl -s -X POST $API/faults -H "$AUTH" -H 'Content-Type: application/json' \
+    -d '{"name": "mail.example.test", "type": "MX", "action": "servfail", "owner": "ci"}'
+# 201 {"id": "1", "name": "mail.example.test", "type": "MX", "action": "servfail", "owner": "ci"}
+curl -s "$API/faults?owner=ci" -H "$AUTH"                 # sorted by name, then type
+curl -s -X DELETE $API/faults/1 -H "$AUTH"                # 204, 404 if unknown
+curl -s -X DELETE "$API/faults?owner=ci" -H "$AUTH"       # {"deleted": <n>}
+curl -s -X DELETE "$API/faults?all=true" -H "$AUTH"
+```
+
+There is at most one fault per name and type; adding another replaces it.
+When a name has both a fault for the query's type and one without a type, the
+typed one applies. `DELETE /records?owner=` does not remove faults.
+
 ### Query log
 
 The last `MICRODNS_QUERY_LOG_SIZE` queries that got a response are kept in
@@ -249,7 +276,8 @@ An entry looks like:
 
 `source` is `forwarded` when the answer came from an upstream, and `cached`
 when it came from the answer cache, in both cases including a local CNAME chain
-completed that way. The stdout log line carries the same `source=`
+completed that way. It is `fault` for a query a [fault](#faults) answered or
+dropped; a dropped query has `"rcode": null` (`rcode=-` on stdout). The stdout log line carries the same `source=`
 field. This log is independent of `MICRODNS_LOG_QUERIES`.
 
 ## Forwarding

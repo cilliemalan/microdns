@@ -13,6 +13,8 @@ add_library(microdns STATIC
     src/dns_socket.cpp
     src/forwarder.cpp
     src/domain_name.cpp
+    src/fault_json.cpp
+    src/fault_set.cpp
     src/http_server.cpp
     src/log_queue.cpp
     src/query_handler.cpp

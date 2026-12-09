@@ -2,20 +2,25 @@
 
 Changes wanted by Remailer, which runs microdns 3.0 as the DNS server of its local environment and tests. Its
 resolver is DnsClientX 2.3.1 over UDP with a TCP retry, pointed at microdns with forwarding to `1.1.1.1`. The items
-are in priority order and independent of each other. None has a spec yet; write one before building.
+are in priority order and independent of each other. Each gets a section in [v4-spec.md](v4-spec.md) before it is
+built.
 
 ## Fault injection
 
 Remailer's temporary-error paths (SPF `temperror`, deferred delivery, retryable domain checks) cannot be reached
 through microdns: a name either has records, is denied by a zone, or is forwarded.
 
-- [ ] A way to make a name, or a name and type, answer SERVFAIL, set and removed over the API like a record, with an
-  `owner` so that `DELETE /records?owner=` or its equivalent cleans it up.
-- [ ] The same for dropping the query, so the client times out.
-- [ ] Decide whether a fault is a kind of record or a rule beside records and zones, how it ranks against a local
-  record, a wildcard and a zone at the same name, and how the query log and the web UI show it.
-- [ ] Integration tests: SERVFAIL and no reply over UDP and TCP, for a name inside and outside a zone, and that
-  removing the fault restores the earlier answer.
+- [x] A way to make a name, or a name and type, answer SERVFAIL, set and removed over the API like a record, with an
+  `owner` so that `DELETE /records?owner=` or its equivalent cleans it up. (`POST /faults`, `GET /faults?owner=`,
+  `DELETE /faults/{id}`, `DELETE /faults?owner=` and `?all=true`; v4 spec §2.)
+- [x] The same for dropping the query, so the client times out. (`"action": "drop"`; over TCP the connection stays
+  open.)
+- [x] Decide whether a fault is a kind of record or a rule beside records and zones, how it ranks against a local
+  record, a wildcard and a zone at the same name, and how the query log and the web UI show it. (A rule beside
+  records, in memory only, matching its exact name and checked before everything else: ADR 0005. Query log source
+  `fault`, a dropped query with a null rcode; a Faults view in the web UI.)
+- [x] Integration tests: SERVFAIL and no reply over UDP and TCP, for a name inside and outside a zone, and that
+  removing the fault restores the earlier answer. (`test/integration/fault_test.cpp`.)
 
 ## TLSA records
 

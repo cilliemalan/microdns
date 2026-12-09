@@ -991,3 +991,102 @@ TEST(ApiCache, IsNotFoundWhenTheCacheIsDisabled) {
     EXPECT_EQ(api.handle(req("GET", "/cache")).status, 404);
     EXPECT_EQ(api.handle(req("DELETE", "/cache")).status, 404);
 }
+
+// --- faults (v4 spec §2.3) ---
+
+namespace {
+
+class ApiFaultsTest : public ::testing::Test {
+protected:
+    ApiFaultsTest()
+        : store_(std::move(*RecordStore::open(":memory:"))), api_(store_, [this] {
+              Api::Options options;
+              options.faults = &faults_;
+              return options;
+          }()) {}
+
+    ApiResponse call(std::string method, std::string target, std::string body = {}) {
+        return api_.handle(req(std::move(method), std::move(target), std::move(body)));
+    }
+
+    json post(const json& body) {
+        auto r = call("POST", "/faults", body.dump());
+        EXPECT_EQ(r.status, 201) << r.body_text();
+        return r.body.value_or(json());
+    }
+
+    RecordStore store_;
+    FaultSet faults_;
+    Api api_;
+};
+
+} // namespace
+
+TEST(ApiFaults, NotFoundWithoutAFaultSet) {
+    auto store = std::move(*RecordStore::open(":memory:"));
+    Api api(store, std::nullopt);
+    EXPECT_EQ(api.handle(req("GET", "/faults")).status, 404);
+}
+
+TEST_F(ApiFaultsTest, PostListAndDeleteOne) {
+    const json added = post({{"name", "mail.test"}, {"type", "MX"}, {"action", "servfail"}, {"owner", "remailer"}});
+    EXPECT_EQ(added, (json{{"id", "1"}, {"name", "mail.test"}, {"type", "MX"}, {"action", "servfail"},
+                           {"owner", "remailer"}}));
+    EXPECT_EQ(faults_.match(WireName{{"mail", "test"}}, 15), FaultAction::servfail);
+
+    auto listed = call("GET", "/faults");
+    EXPECT_EQ(listed.status, 200);
+    EXPECT_EQ(*listed.body, json::array({added}));
+
+    EXPECT_EQ(call("DELETE", "/faults/1").status, 204);
+    EXPECT_EQ(call("DELETE", "/faults/1").status, 404);
+    EXPECT_EQ(*call("GET", "/faults").body, json::array());
+}
+
+TEST_F(ApiFaultsTest, PostReplacesTheSameNameAndType) {
+    post({{"name", "mail.test"}, {"action", "servfail"}});
+    const json second = post({{"name", "MAIL.test"}, {"action", "drop"}});
+    EXPECT_EQ(*call("GET", "/faults").body, json::array({second}));
+}
+
+TEST_F(ApiFaultsTest, ListsAndDeletesByOwner) {
+    post({{"name", "a.test"}, {"action", "drop"}, {"owner", "remailer"}});
+    post({{"name", "b.test"}, {"action", "drop"}, {"owner", "other"}});
+    post({{"name", "c.test"}, {"action", "drop"}});
+    EXPECT_EQ(call("GET", "/faults?owner=remailer").body->size(), 1u);
+
+    auto deleted = call("DELETE", "/faults?owner=remailer");
+    EXPECT_EQ(deleted.status, 200);
+    EXPECT_EQ(*deleted.body, (json{{"deleted", 1}}));
+    EXPECT_EQ(*call("DELETE", "/faults?all=true").body, (json{{"deleted", 2}}));
+    EXPECT_EQ(faults_.size(), 0u);
+}
+
+TEST_F(ApiFaultsTest, RejectsBadRequests) {
+    EXPECT_EQ(call("POST", "/faults", "{").status, 400);
+    EXPECT_EQ(call("POST", "/faults", "[]").status, 400);
+    auto bad_action = call("POST", "/faults", R"({"name": "a.test", "action": "refuse"})");
+    EXPECT_EQ(bad_action.status, 400);
+    EXPECT_NE(error_of(bad_action).find("action"), std::string::npos);
+    EXPECT_EQ(call("DELETE", "/faults").status, 400);
+    EXPECT_EQ(call("DELETE", "/faults?owner=a&all=true").status, 400);
+    EXPECT_EQ(call("DELETE", "/faults?all=yes").status, 400);
+    EXPECT_EQ(call("GET", "/faults?all=true").status, 400);
+    EXPECT_EQ(call("GET", "/faults?name=a.test").status, 400);
+    EXPECT_EQ(call("PUT", "/faults").status, 405);
+    EXPECT_EQ(call("GET", "/faults/1").status, 405);
+    EXPECT_EQ(call("DELETE", "/faults/1/x").status, 404);
+    EXPECT_EQ(faults_.size(), 0u);
+}
+
+TEST(ApiQueryLog, ADroppedQueryHasANullRcode) {
+    QueryLogEntry entry;
+    entry.name = "mail.test";
+    entry.type = 15;
+    entry.rcode = Rcode::servfail;
+    entry.source = QuerySource::fault;
+    EXPECT_EQ(query_log_entry_to_json(entry)["rcode"], "SERVFAIL");
+    EXPECT_EQ(query_log_entry_to_json(entry)["source"], "fault");
+    entry.dropped = true;
+    EXPECT_TRUE(query_log_entry_to_json(entry)["rcode"].is_null());
+}

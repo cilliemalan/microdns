@@ -260,6 +260,11 @@ body {
   background: var(--ui-muted);
 }
 
+.badge[data-source="fault"] {
+  border-color: var(--ui-destructive, currentColor);
+  border-style: dashed;
+}
+
 .cache-table td:nth-child(3),
 .cache-table td:nth-child(5) {
   font-family: inherit;

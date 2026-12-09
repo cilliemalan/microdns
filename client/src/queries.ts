@@ -184,7 +184,7 @@ export const queriesView: View = (main, context) => {
     const name = button(entry.name, `Filter by ${entry.name}`)
     name.addEventListener("click", () => filterByName(entry.name))
     row.insertCell().append(name)
-    for (const text of [entry.type, entry.rcode, String(entry.answers)]) {
+    for (const text of [entry.type, entry.rcode ?? "no reply", String(entry.answers)]) {
       row.insertCell().textContent = text
     }
     const badge = document.createElement("span")
@@ -194,7 +194,7 @@ export const queriesView: View = (main, context) => {
     row.insertCell().append(badge)
     const actionCell = row.insertCell()
     actionCell.className = "row-actions"
-    if (entry.source !== "local") {
+    if (entry.source === "forwarded" || entry.source === "cached") {
       const add = button("Add record…", `Add record for ${entry.name} ${entry.type}`)
       add.addEventListener("click", () => addRecord(entry))
       actionCell.append(add)

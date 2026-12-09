@@ -3,6 +3,7 @@ import { vi } from "vitest"
 import type {
   CachedAnswer,
   DnsRecord,
+  Fault,
   Health,
   NewRecord,
   QueryEntry,
@@ -20,6 +21,7 @@ export interface FakeServer {
   health?: Partial<Health>
   records?: DnsRecord[]
   zones?: Zone[]
+  faults?: Fault[]
   queries?: QueryEntry[]
   // `remaining` is ignored: it is worked out from `cached`, `ttl` and the clock.
   cache?: CachedAnswer[]
@@ -380,6 +382,60 @@ function handle(server: FakeServer, method: string, url: URL, body: unknown): Re
     return error(405, "method not allowed")
   }
 
+  if (path === "/faults") {
+    const faults = server.faults!
+    if (method === "GET") {
+      return json(200, faults)
+    }
+    if (method === "POST") {
+      const input = (body ?? {}) as Record<string, unknown>
+      if (typeof input.name !== "string" || !validName(normalise(input.name), false)) {
+        throw new HttpError(400, "invalid name")
+      }
+      if (input.action !== "servfail" && input.action !== "drop") {
+        throw new HttpError(400, "action: must be 'servfail' or 'drop'")
+      }
+      const type = typeof input.type === "string" ? input.type.toUpperCase() : undefined
+      const owner = typeof input.owner === "string" ? input.owner : undefined
+      const fault: Fault = {
+        id: String(nextId++),
+        name: normalise(input.name),
+        ...(type ? { type } : {}),
+        action: input.action,
+        ...(owner ? { owner } : {}),
+      }
+      const kept = faults.filter((other) => other.name !== fault.name || other.type !== fault.type)
+      server.faults = [...kept, fault].sort(
+        (a, b) => compare(a.name, b.name) || (a.type === undefined ? -1 : b.type === undefined ? 1 : compare(a.type, b.type)),
+      )
+      return json(201, fault)
+    }
+    if (method === "DELETE") {
+      const owner = query.get("owner")
+      const all = query.get("all")
+      if ((owner === null) === (all !== "true")) {
+        throw new HttpError(400, "DELETE /faults takes either 'owner' or all=true")
+      }
+      const kept = faults.filter((fault) => owner !== null && fault.owner !== owner)
+      server.faults = kept
+      return json(200, { deleted: faults.length - kept.length })
+    }
+    return error(405, "method not allowed")
+  }
+
+  const faultPath = /^\/faults\/([^/]+)$/.exec(path)
+  if (faultPath) {
+    if (method !== "DELETE") {
+      return error(405, "method not allowed")
+    }
+    const index = server.faults!.findIndex((fault) => fault.id === faultPath[1])
+    if (index < 0) {
+      return error(404, "fault not found")
+    }
+    server.faults!.splice(index, 1)
+    return json(204)
+  }
+
   if (path === "/queries") {
     if (health(server).query_log_size === 0) {
       return error(404, "the query log is disabled")
@@ -441,6 +497,7 @@ function handle(server: FakeServer, method: string, url: URL, body: unknown): Re
 export function fakeServer(server: FakeServer): Seen[] {
   server.records ??= []
   server.zones ??= []
+  server.faults ??= []
   server.queries ??= []
   server.cache ??= []
   const seen: Seen[] = []

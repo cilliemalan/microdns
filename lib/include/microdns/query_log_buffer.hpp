@@ -27,6 +27,7 @@ struct QueryLogEntry {
     Rcode rcode = Rcode::noerror;
     std::size_t answers = 0;
     QuerySource source = QuerySource::local;
+    bool dropped = false; // no response was sent (v4 spec §2.4); `rcode` is meaningless
 };
 
 // Builds an entry (without a sequence number) for a handled query.

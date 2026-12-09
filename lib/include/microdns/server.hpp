@@ -9,6 +9,7 @@
 #include "microdns/api.hpp"
 #include "microdns/config.hpp"
 #include "microdns/dns_server.hpp"
+#include "microdns/fault_set.hpp"
 #include "microdns/http_server.hpp"
 #include "microdns/log_queue.hpp"
 #include "microdns/query_log_buffer.hpp"
@@ -61,6 +62,8 @@ private:
     std::unique_ptr<RecordStore> store_;
     // The answer cache; null when MICRODNS_CACHE_SIZE is 0.
     std::unique_ptr<Cache> cache_;
+    // The faults (v4 spec §2), shared by the DNS thread and the API.
+    std::unique_ptr<FaultSet> faults_ = std::make_unique<FaultSet>();
     // Query log API buffer; null when MICRODNS_QUERY_LOG_SIZE is 0.
     std::unique_ptr<QueryLogBuffer> queries_;
     std::unique_ptr<Api> api_;

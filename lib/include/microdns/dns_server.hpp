@@ -14,6 +14,7 @@
 
 #include "microdns/cache.hpp"
 #include "microdns/config.hpp"
+#include "microdns/fault_set.hpp"
 #include "microdns/dns_socket.hpp"
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_index.hpp"
@@ -65,6 +66,9 @@ public:
         // The answer cache (v3 spec §3); null disables it. Only used with
         // upstreams. Shared with the HTTP thread; must outlive the server.
         Cache* cache = nullptr;
+        // Faults checked before any answer (v4 spec §2.2); null means none.
+        // Shared with the HTTP thread; must outlive the server.
+        const FaultSet* faults = nullptr;
     };
 
     // Binds the sockets and starts serving `index` on a new thread. `index`

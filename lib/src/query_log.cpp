@@ -73,6 +73,8 @@ std::string_view source_name(QuerySource source) {
         return "forwarded";
     case QuerySource::cached:
         return "cached";
+    case QuerySource::fault:
+        return "fault";
     case QuerySource::local:
         break;
     }
@@ -109,7 +111,7 @@ std::string format_query_log(std::string_view client, Transport transport,
     }
     return std::format("query client={} proto={} name={} type={} rcode={} answers={} source={}", client,
                        transport == Transport::udp ? "udp" : "tcp", name, type,
-                       rcode_name(handled.rcode), handled.answers,
+                       handled.dropped ? std::string("-") : rcode_name(handled.rcode), handled.answers,
                        source_name(handled.source));
 }
 

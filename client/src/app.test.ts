@@ -92,6 +92,7 @@ test("the records view is the default, and the navigation links every view", asy
     ["Cache", "#/cache"],
     ["Query log", "#/queries"],
     ["Zones", "#/zones"],
+    ["Faults", "#/faults"],
   ])
   expect(navigation().getByRole("tab", { name: "Records" }).getAttribute("aria-selected")).toBe(
     "true",

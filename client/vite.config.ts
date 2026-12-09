@@ -11,7 +11,7 @@ export default defineConfig({
   },
   server: {
     proxy: Object.fromEntries(
-      ["/healthz", "/records", "/zones", "/queries"].map((path) => [path, api]),
+      ["/healthz", "/records", "/zones", "/queries", "/cache", "/faults"].map((path) => [path, api]),
     ),
   },
 })

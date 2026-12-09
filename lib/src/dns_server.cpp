@@ -232,9 +232,12 @@ private:
             const auto local = arrival_address(message, client.ss_family);
             try {
                 const std::span packet(buffer_.data(), static_cast<std::size_t>(received));
-                auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, forwarding_, cache_);
+                auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, forwarding_, cache_,
+                                                  options_.faults);
                 if (auto* handled = std::get_if<HandledPacket>(&handling)) {
-                    send_reply(handled->message, client, length, local);
+                    if (!handled->dropped) {
+                        send_reply(handled->message, client, length, local);
+                    }
                     log(client, Transport::udp, *handled);
                 } else if (auto* forward = std::get_if<ForwardQuery>(&handling)) {
                     ForwardClient target;
@@ -431,9 +434,12 @@ private:
             const std::span query(in.data() + consumed + 2, length);
             consumed += 2 + length;
             try {
-                auto handling = handle_or_forward(index_, zones_, query, Transport::tcp, forwarding_, cache_);
+                auto handling = handle_or_forward(index_, zones_, query, Transport::tcp, forwarding_, cache_,
+                                                  options_.faults);
                 if (auto* handled = std::get_if<HandledPacket>(&handling)) {
-                    append_frame(connection, handled->message);
+                    if (!handled->dropped) {
+                        append_frame(connection, handled->message);
+                    }
                     log(connection.client, Transport::tcp, *handled);
                 } else if (auto* forward = std::get_if<ForwardQuery>(&handling)) {
                     ForwardClient target;

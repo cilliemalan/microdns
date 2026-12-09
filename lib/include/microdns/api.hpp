@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "microdns/cache.hpp"
+#include "microdns/fault_set.hpp"
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_store.hpp"
 #include "microdns/static_files.hpp"
@@ -48,8 +49,9 @@ struct ApiResponse {
     std::string body_text() const;
 };
 
-// The HTTP API (spec §5, §7; v2 spec §4.3, §7; v3 spec §3.4, §4) over a
-// RecordStore, its zones, the query log and the answer cache, plus the web client's static files. Transport adapters
+// The HTTP API (spec §5, §7; v2 spec §4.3, §7; v3 spec §3.4, §4; v4 spec
+// §2.3) over a RecordStore, its zones, the query log, the answer cache and the
+// faults, plus the web client's static files. Transport adapters
 // turn their requests into ApiRequests and write the ApiResponse back.
 //
 // Thread safety: handle() is as thread-safe as the store.
@@ -74,6 +76,8 @@ public:
         StaticFiles client;
         // With no cache, /cache is 404; otherwise it must outlive the Api.
         Cache* cache = nullptr;
+        // With no fault set, /faults is 404; otherwise it must outlive the Api.
+        FaultSet* faults = nullptr;
         // Reported by /healthz (v3 spec §4): when the process started, and
         // the upstreams as "address:port".
         std::chrono::system_clock::time_point started = std::chrono::system_clock::now();
@@ -102,6 +106,10 @@ private:
     ApiResponse delete_record(std::string_view id) const;
     ApiResponse get_queries(const ApiRequest& request) const;
     ApiResponse cache(const ApiRequest& request) const;
+    ApiResponse post_fault(const ApiRequest& request) const;
+    ApiResponse get_faults(const ApiRequest& request) const;
+    ApiResponse delete_faults(const ApiRequest& request) const;
+    ApiResponse delete_fault(std::string_view id) const;
     ApiResponse healthz(std::string_view method) const;
     ApiResponse get_zones() const;
     ApiResponse put_zone(std::string_view name) const;
@@ -114,6 +122,7 @@ private:
     QueryLogBuffer* query_log_;
     StaticFiles client_;
     Cache* cache_;
+    FaultSet* faults_;
     std::chrono::system_clock::time_point started_;
     std::vector<std::string> upstreams_;
 };

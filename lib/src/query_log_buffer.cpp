@@ -46,6 +46,7 @@ QueryLogEntry make_query_log_entry(std::chrono::system_clock::time_point time, s
     entry.rcode = handled.rcode;
     entry.answers = handled.answers;
     entry.source = handled.source;
+    entry.dropped = handled.dropped;
     return entry;
 }
 

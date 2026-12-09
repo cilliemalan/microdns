@@ -5,6 +5,7 @@
 #include <format>
 
 #include "microdns/cache_json.hpp"
+#include "microdns/fault_json.hpp"
 #include "microdns/query_log.hpp"
 #include "microdns/record_json.hpp"
 #include "microdns/record_type.hpp"
@@ -242,7 +243,7 @@ json query_log_entry_to_json(const QueryLogEntry& entry) {
     if (entry.type) {
         result["type"] = qtype_name(*entry.type);
     }
-    result["rcode"] = rcode_name(entry.rcode);
+    result["rcode"] = entry.dropped ? json(nullptr) : json(rcode_name(entry.rcode));
     result["answers"] = entry.answers;
     result["source"] = source_name(entry.source);
     return result;
@@ -300,7 +301,7 @@ std::optional<std::vector<std::pair<std::string, std::string>>> parse_query_stri
 
 Api::Api(RecordStore& store, Options options)
     : store_(&store), dns_running_(std::move(options.dns_running)), query_log_(options.query_log),
-      client_(options.client), cache_(options.cache), started_(options.started),
+      client_(options.client), cache_(options.cache), faults_(options.faults), started_(options.started),
       upstreams_(std::move(options.upstreams)) {
     if (options.api_key && !options.api_key->empty()) {
         api_key_ = std::move(options.api_key);
@@ -381,6 +382,36 @@ ApiResponse Api::handle(const ApiRequest& request) const {
             return error(405, "method not allowed");
         }
         return cache(request);
+    }
+
+    constexpr std::string_view faults_prefix = "/faults/";
+    if (path == "/faults" || path.starts_with(faults_prefix)) {
+        if (!faults_) {
+            return error(404, "not found");
+        }
+        if (path == "/faults") {
+            if (method == "GET") {
+                return get_faults(request);
+            }
+            if (method == "POST") {
+                if (request.body.size() > max_body_size) {
+                    return error(413, "request body too large");
+                }
+                return post_fault(request);
+            }
+            if (method == "DELETE") {
+                return delete_faults(request);
+            }
+            return error(405, "method not allowed");
+        }
+        const std::string_view id = path.substr(faults_prefix.size());
+        if (id.empty() || id.find('/') != std::string_view::npos) {
+            return error(404, "not found");
+        }
+        if (method != "DELETE") {
+            return error(405, "method not allowed");
+        }
+        return delete_fault(id);
     }
 
     constexpr std::string_view zones_prefix = "/zones/";
@@ -641,6 +672,96 @@ ApiResponse Api::cache(const ApiRequest& request) const {
         result.push_back(cached_answer_to_json(answer));
     }
     return json_response(200, std::move(result));
+}
+
+namespace {
+
+// Query parameters for /faults (v4 spec §2.3): `owner`, and `all` when
+// `allow_all`.
+struct FaultsQuery {
+    std::optional<Owner> owner;
+    bool all = false;
+};
+
+std::expected<FaultsQuery, std::string> parse_faults_query(std::string_view query, bool allow_all) {
+    auto params = parse_query_string(query);
+    if (!params) {
+        return std::unexpected(std::string("malformed query string"));
+    }
+    FaultsQuery result;
+    bool seen_all = false;
+    for (const auto& [key, value] : *params) {
+        auto duplicate = [&] { return std::unexpected(std::format("query parameter '{}' given more than once", key)); };
+        if (key == "owner") {
+            if (result.owner) {
+                return duplicate();
+            }
+            auto owner = Owner::parse(value);
+            if (!owner) {
+                return std::unexpected(std::format("invalid owner filter: {}", owner.error()));
+            }
+            result.owner = std::move(*owner);
+        } else if (key == "all" && allow_all) {
+            if (seen_all) {
+                return duplicate();
+            }
+            seen_all = true;
+            if (value != "true") {
+                return std::unexpected(std::string("query parameter 'all' must be 'true'"));
+            }
+            result.all = true;
+        } else {
+            return std::unexpected(std::format("unknown query parameter '{}'", key));
+        }
+    }
+    return result;
+}
+
+} // namespace
+
+ApiResponse Api::post_fault(const ApiRequest& request) const {
+    json body = json::parse(request.body, nullptr, false);
+    if (body.is_discarded()) {
+        return error(400, "request body is not valid JSON");
+    }
+    if (!body.is_object()) {
+        return error(400, "request body must be a fault object");
+    }
+    auto fault = fault_from_json(body);
+    if (!fault) {
+        return error(400, fault.error());
+    }
+    return json_response(201, fault_to_json(faults_->add(std::move(*fault))));
+}
+
+ApiResponse Api::get_faults(const ApiRequest& request) const {
+    auto query = parse_faults_query(request.query, false);
+    if (!query) {
+        return error(400, query.error());
+    }
+    json result = json::array();
+    for (const auto& fault : faults_->list(query->owner)) {
+        result.push_back(fault_to_json(fault));
+    }
+    return json_response(200, std::move(result));
+}
+
+ApiResponse Api::delete_faults(const ApiRequest& request) const {
+    auto query = parse_faults_query(request.query, true);
+    if (!query) {
+        return error(400, query.error());
+    }
+    if (query->all == query->owner.has_value()) {
+        return error(400, "DELETE /faults takes either 'owner' or all=true");
+    }
+    return json_response(200, json{{"deleted", faults_->remove_matching(query->owner)}});
+}
+
+ApiResponse Api::delete_fault(std::string_view id) const {
+    if (!faults_->remove(id)) {
+        return error(404, "fault not found");
+    }
+    return ApiResponse{.status = 204, .headers = {}, .body = std::nullopt};
 }
 
 namespace {

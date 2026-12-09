@@ -67,10 +67,23 @@ export interface QueryEntry {
   proto: "udp" | "tcp"
   name: string
   type: string
-  rcode: string
+  // null when a fault dropped the query and no response was sent (v4 §2.4)
+  rcode: string | null
   answers: number
-  source: "local" | "forwarded" | "cached"
+  source: "local" | "forwarded" | "cached" | "fault"
 }
+
+export type FaultAction = "servfail" | "drop"
+
+// A fault (v4 §2.1); `type` is absent for every type.
+export interface NewFault {
+  name: string
+  type?: string
+  action: FaultAction
+  owner?: string
+}
+
+export type Fault = NewFault & { id: string }
 
 export function apiKey(): string | null {
   return sessionStorage.getItem(keyStorage)
@@ -160,6 +173,24 @@ export async function deleteRecords(filter: { owner: string } | { all: "true" })
 // Adds several records in one transaction; returns the stored records in order.
 export function addRecords(records: NewRecord[]): Promise<DnsRecord[]> {
   return request<DnsRecord[]>("/records", "POST", records)
+}
+
+export function getFaults(): Promise<Fault[]> {
+  return request<Fault[]>("/faults")
+}
+
+export function addFault(fault: NewFault): Promise<Fault> {
+  return request<Fault>("/faults", "POST", fault)
+}
+
+export function deleteFault(id: string): Promise<void> {
+  return request<void>(`/faults/${encodeURIComponent(id)}`, "DELETE")
+}
+
+// Deletes by owner, or every fault with `all: "true"`.
+export async function deleteFaults(filter: { owner: string } | { all: "true" }): Promise<number> {
+  const result = await request<{ deleted: number }>(`/faults?${new URLSearchParams(filter)}`, "DELETE")
+  return result.deleted
 }
 
 export function getCache(): Promise<CachedAnswer[]> {

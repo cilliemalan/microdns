@@ -3,7 +3,7 @@ import { expect, test } from "vitest"
 import { formatRoute, parseRoute, replaceParams } from "./router.ts"
 
 test("each view has its route", () => {
-  for (const view of ["records", "cache", "queries", "zones"] as const) {
+  for (const view of ["records", "cache", "queries", "zones", "faults"] as const) {
     expect(parseRoute(`#/${view}`).view).toBe(view)
   }
 })

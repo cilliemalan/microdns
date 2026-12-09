@@ -7,6 +7,7 @@
 #include "microdns/answer.hpp"
 #include "microdns/cache.hpp"
 #include "microdns/dns_question.hpp"
+#include "microdns/fault_set.hpp"
 
 namespace microdns {
 
@@ -138,6 +139,35 @@ HandledPacket served_from_cache(const Query& query, std::size_t limit, const Cac
     return handled;
 }
 
+// The fault matching a query that reaches the answer logic (v4 spec §2.2),
+// if any.
+std::optional<FaultAction> matching_fault(const FaultSet& faults, const ParsedQuery& parsed) {
+    const auto* query = std::get_if<Query>(&parsed);
+    if (query == nullptr || query->header.opcode != Opcode::query || query->question.qclass != class_in ||
+        (query->edns && query->edns->version > 0)) {
+        return std::nullopt;
+    }
+    return faults.match(query->question.name, query->question.type);
+}
+
+// The handling of a query that matched a fault (v4 spec §2.2).
+HandledPacket faulted(const Query& query, std::size_t limit, FaultAction action, bool forwarding) {
+    HandledPacket handled;
+    handled.question = query.question;
+    handled.rcode = Rcode::servfail;
+    handled.source = QuerySource::fault;
+    if (action == FaultAction::drop) {
+        handled.dropped = true;
+        return handled;
+    }
+    Response response = response_to(query.header, query.question, Rcode::servfail);
+    response.aa = false;
+    response.ra = forwarding;
+    response.edns = query.edns.has_value();
+    handled.message = encode_response(response, limit);
+    return handled;
+}
+
 } // namespace
 
 bool may_use_cache(const Query& query) {
@@ -155,17 +185,22 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet&
 
 Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
                            std::span<const std::uint8_t> packet, Transport transport,
-                           bool forwarding, Cache* cache) {
+                           bool forwarding, Cache* cache, const FaultSet* faults) {
     // Read before the answer logic, so a change during it or during the
     // forward keeps the reply out of the cache (v3 spec §3.6).
     const std::uint64_t generation = cache != nullptr ? cache->generation() : 0;
     const ParsedQuery parsed = parse_query(packet);
+    const std::size_t limit = limit_for(parsed, transport);
+    if (faults != nullptr) {
+        if (auto action = matching_fault(*faults, parsed)) {
+            return faulted(std::get<Query>(parsed), limit, *action, forwarding);
+        }
+    }
     std::variant<Dropped, Response, Forward> result;
     {
         const auto reader = index.read();
         result = respond_or_forward(reader, zones, parsed, forwarding);
     }
-    const std::size_t limit = limit_for(parsed, transport);
     if (std::holds_alternative<Dropped>(result)) {
         return Dropped{};
     }

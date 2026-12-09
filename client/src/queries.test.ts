@@ -142,6 +142,22 @@ test("the table shows entries newest first, with the source as a badge", async (
   expect(time.dateTime).toBe("2026-12-09T10:00:04.000Z")
 })
 
+test("fault rows show the badge, a dropped query as no reply, and no Add record…", async () => {
+  fakeServer({
+    queries: [
+      { ...entry(1, "mail.test", "MX", "fault"), rcode: "SERVFAIL" },
+      { ...entry(2, "spf.test", "TXT", "fault"), rcode: null },
+    ],
+  })
+  mount()
+  const view = await queriesView("2 queries")
+  expect(rows()).toEqual([
+    ["192.0.2.7:5353", "TCP", "spf.test", "TXT", "no reply", "0", "fault"],
+    ["192.0.2.7:5353", "UDP", "mail.test", "MX", "SERVFAIL", "0", "fault"],
+  ])
+  expect(view.queryByRole("button", { name: /^Add record for/ })).toBeNull()
+})
+
 test("polling asks for entries after the newest seq and adds them on top", async () => {
   const server: FakeServer = { queries: structuredClone(queries.slice(0, 2)) }
   const seen = fakeServer(server)

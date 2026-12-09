@@ -14,6 +14,7 @@
 namespace microdns {
 
 class Cache;
+class FaultSet;
 
 // Builds the response to a parsed packet (spec §4.2), or nullopt when the
 // packet is dropped:
@@ -32,10 +33,10 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet&
 
 enum class Transport { udp, tcp };
 
-// Where an answer came from (spec §7, v3 spec §3.5): the local records, an
-// upstream resolver, or a cached answer (each including a local CNAME chain
-// completed that way).
-enum class QuerySource { local, forwarded, cached };
+// Where an answer came from (spec §7, v3 spec §3.5, v4 spec §2.4): the local
+// records, an upstream resolver, or a cached answer (each including a local
+// CNAME chain completed that way), or a fault.
+enum class QuerySource { local, forwarded, cached, fault };
 
 // An encoded response plus what the query log needs to describe it (§4.5).
 struct HandledPacket {
@@ -44,6 +45,9 @@ struct HandledPacket {
     Rcode rcode = Rcode::noerror;
     std::size_t answers = 0;          // answer records actually sent (0 if truncated)
     QuerySource source = QuerySource::local;
+    // A drop fault (v4 spec §2.2): `message` is empty and nothing is sent,
+    // but the query is still logged.
+    bool dropped = false;
 };
 
 // Like handle_packet, but also reports the question, RCODE and answer count.
@@ -88,9 +92,15 @@ using Handling = std::variant<Dropped, HandledPacket, ForwardQuery>;
 // Otherwise its ForwardQuery carries the cache_question and the generation
 // read before the answer logic, for storing the reply. The cache's lock is
 // never taken while the index's is held.
+//
+// With `faults` (v4 spec §2.2), a query that passes the REFUSED and BADVERS
+// checks and matches a fault is handled by it before anything else: a
+// SERVFAIL response, or a HandledPacket with `dropped` set and no message,
+// both logged as `fault`.
 Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
                            std::span<const std::uint8_t> packet, Transport transport,
-                           bool forwarding, Cache* cache = nullptr);
+                           bool forwarding, Cache* cache = nullptr,
+                           const FaultSet* faults = nullptr);
 
 // The client's response to a forwarded query (v2 spec §6), logged as
 // `forwarded`. With an upstream `reply` (already carrying the client's ID) it

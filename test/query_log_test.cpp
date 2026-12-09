@@ -122,3 +122,15 @@ TEST(QueryLog, ParsesTypeNames) {
     EXPECT_EQ(qtype_from_name("BOGUS"), std::nullopt);
     EXPECT_EQ(qtype_from_name(""), std::nullopt);
 }
+
+TEST(QueryLog, FormatsFaults) {
+    HandledPacket handled;
+    handled.question = Question{WireName{{"mail", "test"}}, 15, class_in};
+    handled.rcode = Rcode::servfail;
+    handled.source = QuerySource::fault;
+    EXPECT_EQ(format_query_log("1.2.3.4:5", Transport::udp, handled),
+              "query client=1.2.3.4:5 proto=udp name=mail.test type=MX rcode=SERVFAIL answers=0 source=fault");
+    handled.dropped = true;
+    EXPECT_EQ(format_query_log("1.2.3.4:5", Transport::tcp, handled),
+              "query client=1.2.3.4:5 proto=tcp name=mail.test type=MX rcode=- answers=0 source=fault");
+}

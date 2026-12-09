@@ -1,4 +1,4 @@
-export const views = ["records", "cache", "queries", "zones"] as const
+export const views = ["records", "cache", "queries", "zones", "faults"] as const
 export type ViewName = (typeof views)[number]
 
 export interface Route {

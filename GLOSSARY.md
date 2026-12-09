@@ -36,6 +36,10 @@ _Avoid_: Cache entry, cached record
 An answer microdns builds from its own records and zones, as opposed to one relayed from an upstream.
 _Avoid_: Authoritative answer (in prose), hit
 
+**Fault**:
+A rule that makes queries for one name, or one name and type, answer SERVFAIL or get no reply, checked before records, zones, the cache and upstreams. Used to test a client's handling of temporary errors. A fault is not a record.
+_Avoid_: Failure record, error injection rule
+
 **Query log**:
 The record of DNS queries microdns has answered, kept so a test can check that a lookup happened.
 _Avoid_: Audit log, history, trace

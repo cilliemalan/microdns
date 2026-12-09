@@ -10,6 +10,7 @@
 #include "microdns/cache.hpp"
 #include "microdns/dns_opt.hpp"
 #include "microdns/dns_question.hpp"
+#include "microdns/fault_set.hpp"
 #include "microdns/query_handler.hpp"
 
 using namespace microdns;
@@ -668,4 +669,58 @@ TEST_F(QueryHandlerTest, ACnameChainTakesTheCachedRcode) {
     EXPECT_EQ(handled->rcode, Rcode::nxdomain);
     EXPECT_EQ(handled->answers, 1u);
     EXPECT_EQ(header_of(handled->message).nscount, 1);
+}
+
+TEST_F(QueryHandlerTest, AServfailFaultWinsOverALocalRecord) {
+    FaultSet faults;
+    faults.add(Fault{.id = {}, .name = ok(DomainName::parse("api.test")), .type = A,
+                     .action = FaultAction::servfail, .owner = {}});
+    const auto handling = handle_or_forward(index_, zones_, make_query(api_test, A, {.edns_payload = 1232}),
+                                            Transport::udp, true, nullptr, &faults);
+    const auto* handled = std::get_if<HandledPacket>(&handling);
+    ASSERT_TRUE(handled);
+    EXPECT_FALSE(handled->dropped);
+    EXPECT_EQ(handled->source, QuerySource::fault);
+    EXPECT_EQ(handled->rcode, Rcode::servfail);
+    EXPECT_EQ(handled->answers, 0u);
+    const Header header = header_of(handled->message);
+    EXPECT_EQ(header.rcode, static_cast<std::uint8_t>(Rcode::servfail));
+    EXPECT_FALSE(header.aa);
+    EXPECT_TRUE(header.ra);
+    EXPECT_EQ(header.id, 0xbeef);
+    EXPECT_EQ(header.qdcount, 1);
+    EXPECT_EQ(header.ancount, 0);
+    EXPECT_EQ(header.arcount, 1); // OPT, as the query had one
+
+    // Another type at the name is answered as usual.
+    const auto other = handle_or_forward(index_, zones_, make_query(api_test, 28), Transport::udp, true,
+                                         nullptr, &faults);
+    EXPECT_EQ(std::get<HandledPacket>(other).source, QuerySource::local);
+}
+
+TEST_F(QueryHandlerTest, ADropFaultSendsNothingAndKeepsTheQueryOutOfForwarding) {
+    FaultSet faults;
+    faults.add(Fault{.id = {}, .name = ok(DomainName::parse("www.example")), .type = {},
+                     .action = FaultAction::drop, .owner = {}});
+    const auto handling = handle_or_forward(index_, zones_, make_query(www_example, A), Transport::tcp, true,
+                                            nullptr, &faults);
+    const auto* handled = std::get_if<HandledPacket>(&handling);
+    ASSERT_TRUE(handled);
+    EXPECT_TRUE(handled->dropped);
+    EXPECT_TRUE(handled->message.empty());
+    EXPECT_EQ(handled->source, QuerySource::fault);
+    EXPECT_EQ(handled->question, (Question{www_example, A, class_in}));
+}
+
+TEST_F(QueryHandlerTest, FaultsDoNotChangeRefusedOrBadvers) {
+    FaultSet faults;
+    faults.add(Fault{.id = {}, .name = ok(DomainName::parse("api.test")), .type = {},
+                     .action = FaultAction::drop, .owner = {}});
+    const auto refused = handle_or_forward(index_, zones_, make_query(api_test, A, {.qclass = 3}),
+                                           Transport::udp, false, nullptr, &faults);
+    EXPECT_EQ(std::get<HandledPacket>(refused).rcode, Rcode::refused);
+    const auto badvers = handle_or_forward(index_, zones_,
+                                           make_query(api_test, A, {.edns_payload = 1232, .edns_version = 1}),
+                                           Transport::udp, false, nullptr, &faults);
+    EXPECT_EQ(std::get<HandledPacket>(badvers).rcode, Rcode::badvers);
 }

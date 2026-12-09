@@ -23,6 +23,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
     DnsServer::Options dns_options{.bind_address = config.bind_address, .port = config.dns_port};
     dns_options.zones = &server->store_->zones();
     dns_options.upstreams = config.upstreams;
+    dns_options.faults = server->faults_.get();
     if (config.cache_size > 0) {
         server->cache_ = std::make_unique<Cache>(config.cache_size, config.cache_max_ttl);
         dns_options.cache = server->cache_.get();
@@ -53,6 +54,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
                                       .query_log = server->queries_.get(),
                                       .client = client,
                                       .cache = server->cache_.get(),
+                                      .faults = server->faults_.get(),
                                       .started = started,
                                       .upstreams = std::move(upstreams)});
 
