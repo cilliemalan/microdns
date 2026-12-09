@@ -341,3 +341,135 @@ TEST(ServerForwarding, AddingARecordOrZoneShadowsCachedAnswers) {
 
     EXPECT_EQ(upstream_queries(), 2u);
 }
+
+// v3 spec §3.4, §4: the cache API lists and evicts cached answers, and
+// /healthz reports the configuration.
+TEST(ServerForwarding, CacheApiListsAndEvictsAndHealthReportsTheConfiguration) {
+    Config upstream_config;
+    upstream_config.bind_address = "127.0.0.1";
+    upstream_config.dns_port = 0;
+    upstream_config.http_port = 0;
+    upstream_config.log_queries = false;
+    auto upstream = Server::start(upstream_config);
+    ASSERT_TRUE(upstream.has_value()) << upstream.error();
+    const std::uint16_t upstream_http = (*upstream)->http_port();
+    for (const char* name : {"www.example", "other.example"}) {
+        auto created = http_request(upstream_http, "POST", "/records",
+                                    json{{"name", name}, {"type", "A"}, {"address", "203.0.113.1"}, {"ttl", 120}}
+                                        .dump());
+        ASSERT_TRUE(created);
+        ASSERT_EQ(created->status, 201);
+    }
+    const auto upstream_queries = [&] {
+        auto queries = http_request(upstream_http, "GET", "/queries");
+        EXPECT_TRUE(queries);
+        return json::parse(queries->body).size();
+    };
+
+    Config config;
+    config.bind_address = "127.0.0.1";
+    config.dns_port = 0;
+    config.http_port = 0;
+    config.log_queries = false;
+    config.api_key = "s3cret";
+    config.query_log_size = 50;
+    config.upstreams = {{"127.0.0.1", (*upstream)->dns_port()}};
+    auto server = Server::start(config);
+    ASSERT_TRUE(server.has_value()) << server.error();
+    const std::uint16_t dns = (*server)->dns_port();
+    const std::uint16_t http = (*server)->http_port();
+    const std::vector<std::pair<std::string, std::string>> auth{{"Authorization", "Bearer s3cret"}};
+    const auto api = [&](std::string_view method, std::string_view target, std::string_view body = {}) {
+        auto r = http_request(http, method, target, body, auth);
+        EXPECT_TRUE(r);
+        return r ? *r : microdns::test::HttpResult{};
+    };
+    const auto ask = [&](const std::string& name) {
+        auto reply = udp_exchange(dns, make_query(name, A));
+        ASSERT_TRUE(reply);
+        auto decoded = decode_result(*reply);
+        ASSERT_TRUE(decoded);
+        ASSERT_EQ(decoded->answers.size(), 1u);
+    };
+    const auto listed = [&](std::string_view target) {
+        auto r = api("GET", target);
+        EXPECT_EQ(r.status, 200) << r.body;
+        std::vector<std::string> names;
+        for (const auto& answer : json::parse(r.body)) {
+            names.push_back(answer.at("name").get<std::string>());
+        }
+        return names;
+    };
+
+    auto health = http_request(http, "GET", "/healthz");
+    ASSERT_TRUE(health);
+    ASSERT_EQ(health->status, 200);
+    const auto health_body = json::parse(health->body);
+    EXPECT_EQ(health_body["status"], "ok");
+    EXPECT_EQ(health_body["upstreams"],
+              json::array({"127.0.0.1:" + std::to_string((*upstream)->dns_port())}));
+    EXPECT_EQ(health_body["cache_size"], Config::default_cache_size);
+    EXPECT_EQ(health_body["query_log_size"], 50);
+    ASSERT_TRUE(health_body["started"].is_string());
+    // Fixed for the server's lifetime.
+    EXPECT_EQ(json::parse(http_request(http, "GET", "/healthz")->body)["started"], health_body["started"]);
+
+    EXPECT_EQ(http_request(http, "GET", "/cache")->status, 401);
+
+    ask("WWW.example");
+    ask("other.example");
+    EXPECT_EQ(upstream_queries(), 2u);
+
+    auto all = api("GET", "/cache");
+    ASSERT_EQ(all.status, 200) << all.body;
+    const auto answers = json::parse(all.body);
+    ASSERT_EQ(answers.size(), 2u);
+    EXPECT_EQ(answers[1]["name"], "www.example");
+    EXPECT_EQ(answers[1]["type"], "A");
+    EXPECT_EQ(answers[1]["rcode"], "NOERROR");
+    EXPECT_EQ(answers[1]["records"],
+              json::parse(R"([{"name":"www.example","type":"A","ttl":120,"address":"203.0.113.1"}])"));
+    EXPECT_EQ(answers[1]["ttl"], 120);
+    EXPECT_LE(answers[1]["remaining"].get<int>(), 120);
+    EXPECT_GE(answers[1]["remaining"].get<int>(), 118);
+    EXPECT_TRUE(answers[1]["cached"].is_string());
+    EXPECT_EQ(listed("/cache?name=WWW.Example.&type=a"), std::vector<std::string>{"www.example"});
+
+    // Evicting one answer sends the next query for it upstream again.
+    auto evicted = api("DELETE", "/cache?name=other.example");
+    EXPECT_EQ(evicted.status, 200);
+    EXPECT_EQ(json::parse(evicted.body), (json{{"deleted", 1}}));
+    EXPECT_EQ(listed("/cache"), std::vector<std::string>{"www.example"});
+    ask("other.example");
+    EXPECT_EQ(upstream_queries(), 3u);
+
+    // A local record at a cached name stops the cached answer being listed.
+    auto created = api("POST", "/records", R"({"name":"www.example","type":"TXT","text":"local"})");
+    ASSERT_EQ(created.status, 201) << created.body;
+    EXPECT_EQ(listed("/cache"), std::vector<std::string>{"other.example"});
+
+    auto flushed = api("DELETE", "/cache");
+    EXPECT_EQ(json::parse(flushed.body), (json{{"deleted", 1}}));
+    EXPECT_TRUE(listed("/cache").empty());
+}
+
+TEST(ServerForwarding, CacheSizeZeroDisablesTheCacheApi) {
+    Config config;
+    config.bind_address = "127.0.0.1";
+    config.dns_port = 0;
+    config.http_port = 0;
+    config.log_queries = false;
+    config.cache_size = 0;
+    config.query_log_size = 0;
+    auto server = Server::start(config);
+    ASSERT_TRUE(server.has_value()) << server.error();
+    const std::uint16_t http = (*server)->http_port();
+    EXPECT_EQ(http_request(http, "GET", "/cache")->status, 404);
+    EXPECT_EQ(http_request(http, "DELETE", "/cache")->status, 404);
+    auto health = http_request(http, "GET", "/healthz");
+    ASSERT_TRUE(health);
+    const auto body = json::parse(health->body);
+    EXPECT_EQ(body["upstreams"], json::array());
+    EXPECT_EQ(body["cache_size"], 0);
+    EXPECT_EQ(body["query_log_size"], 0);
+}

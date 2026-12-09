@@ -1,5 +1,6 @@
 #include "microdns/server.hpp"
 
+#include <chrono>
 #include <format>
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@ Server::Server(Config config, RecordStore store)
 
 std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& config,
                                                                     StaticFiles client) {
+    const auto started = std::chrono::system_clock::now();
     auto store = RecordStore::open(config.db_path.value_or(":memory:"), config.zones);
     if (!store) {
         return std::unexpected(std::move(store.error()));
@@ -41,9 +43,18 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
         return std::unexpected(std::format("cannot start DNS server: {}", dns.error()));
     }
     server->dns_ = std::move(*dns);
-    server->api_ = std::make_unique<Api>(*server->store_, config.api_key,
-                                         [dns = server->dns_.get()] { return dns->running(); },
-                                         server->queries_.get(), client);
+    std::vector<std::string> upstreams;
+    for (const Upstream& upstream : config.upstreams) {
+        upstreams.push_back(upstream.str());
+    }
+    server->api_ = std::make_unique<Api>(
+        *server->store_, Api::Options{.api_key = config.api_key,
+                                      .dns_running = [dns = server->dns_.get()] { return dns->running(); },
+                                      .query_log = server->queries_.get(),
+                                      .client = client,
+                                      .cache = server->cache_.get(),
+                                      .started = started,
+                                      .upstreams = std::move(upstreams)});
 
     auto http = HttpServer::start(*server->api_, config.http_bind(), config.http_port);
     if (!http) {

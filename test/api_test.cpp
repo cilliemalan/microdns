@@ -1,12 +1,16 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <optional>
 #include <string>
 
 #include <nlohmann/json.hpp>
 
 #include "microdns/api.hpp"
+#include "microdns/cache.hpp"
+#include "microdns/dns_question.hpp"
+#include "microdns/wire_bytes.hpp"
 #include "microdns/static_files.hpp"
 
 using namespace microdns;
@@ -243,7 +247,30 @@ TEST_F(ApiTest, OversizedBodyGets413) {
 TEST_F(ApiTest, Healthz) {
     auto r = call("GET", "/healthz");
     EXPECT_EQ(r.status, 200);
-    EXPECT_EQ(r.body, (json{{"status", "ok"}}));
+    ASSERT_TRUE(r.body);
+    EXPECT_EQ(r.body->at("status"), "ok");
+    EXPECT_EQ(r.body->at("upstreams"), json::array());
+    EXPECT_EQ(r.body->at("cache_size"), 0);
+    EXPECT_EQ(r.body->at("query_log_size"), 0);
+    EXPECT_TRUE(r.body->at("started").is_string());
+}
+
+TEST(ApiHealth, ReportsTheConfiguration) {
+    auto store = std::move(*RecordStore::open(":memory:"));
+    QueryLogBuffer log(1000);
+    Cache cache(10000, 300);
+    Api::Options options;
+    options.api_key = "key";
+    options.query_log = &log;
+    options.cache = &cache;
+    options.started = std::chrono::sys_days{std::chrono::December / 9 / 2026} + std::chrono::hours(10);
+    options.upstreams = {"1.1.1.1:53", "[2606:4700::1111]:53"};
+    Api api(store, std::move(options));
+    auto r = api.handle(req("GET", "/healthz"));
+    EXPECT_EQ(r.status, 200);
+    EXPECT_EQ(r.body, json::parse(R"({"status": "ok", "started": "2026-12-09T10:00:00.000Z",
+        "upstreams": ["1.1.1.1:53", "[2606:4700::1111]:53"], "cache_size": 10000,
+        "query_log_size": 1000})"));
 }
 
 TEST(ApiHealth, Reports503WhenDnsIsStopped) {
@@ -255,7 +282,12 @@ TEST(ApiHealth, Reports503WhenDnsIsStopped) {
     auto r = api.handle(req("GET", "/healthz"));
     EXPECT_EQ(r.status, 503);
     EXPECT_EQ(r.header("Content-Type"), "application/json");
-    EXPECT_EQ(r.body, (json{{"status", "dns stopped"}}));
+    ASSERT_TRUE(r.body);
+    EXPECT_EQ(r.body->at("status"), "dns stopped");
+    EXPECT_TRUE(r.body->contains("started"));
+    EXPECT_TRUE(r.body->contains("upstreams"));
+    EXPECT_TRUE(r.body->contains("cache_size"));
+    EXPECT_TRUE(r.body->contains("query_log_size"));
 }
 
 // --- POST /records ---
@@ -815,4 +847,147 @@ TEST_F(ApiAuthTest, ZonesNeedTheKey) {
     EXPECT_EQ(call("/zones", "Bearer s3cret").status, 200);
     auto put = req("PUT", "/zones/a.test");
     EXPECT_EQ(api_.handle(put).status, 401);
+}
+
+// --- /cache ---
+
+namespace {
+
+class ApiCacheTest : public ::testing::Test {
+protected:
+    ApiCacheTest()
+        : store_(std::move(*RecordStore::open(":memory:"))),
+          cache_(100, 300, [this] { return time_; }), api_(store_, [this] {
+              Api::Options options;
+              options.api_key = "key";
+              options.cache = &cache_;
+              return options;
+          }()) {}
+
+    ApiResponse call(std::string method, std::string target, bool auth = true) {
+        auto r = req(std::move(method), std::move(target));
+        if (auth) {
+            r.headers.emplace_back("Authorization", "Bearer key");
+        }
+        return api_.handle(r);
+    }
+
+    // Caches a positive answer with one A record for `name` and `type`.
+    void store(const std::string& name, std::uint16_t type, std::uint32_t ttl = 300) {
+        Question question{WireName{split(name)}, type};
+        UpstreamReply reply;
+        reply.header.qr = true;
+        ResourceRecord record{question.name, ttl, OpaqueData{type, class_in, {}}};
+        if (type == 1) {
+            std::get<OpaqueData>(record.data).rdata = {192, 0, 2, 1};
+        }
+        reply.answers = {record};
+        ASSERT_TRUE(cache_.store(question, reply));
+    }
+
+    static std::vector<std::string> split(const std::string& name) {
+        std::vector<std::string> labels;
+        std::size_t start = 0;
+        while (true) {
+            auto dot = name.find('.', start);
+            labels.push_back(name.substr(start, dot - start));
+            if (dot == std::string::npos) {
+                return labels;
+            }
+            start = dot + 1;
+        }
+    }
+
+    std::vector<std::string> listed(const std::string& target) {
+        auto r = call("GET", target);
+        EXPECT_EQ(r.status, 200) << r.body_text();
+        std::vector<std::string> result;
+        for (const auto& answer : r.body.value_or(json::array())) {
+            result.push_back(answer.at("name").get<std::string>() + " " + answer.at("type").get<std::string>());
+        }
+        return result;
+    }
+
+    Cache::Time time_{std::chrono::steady_clock::time_point{} + std::chrono::hours(1000),
+                      std::chrono::sys_days{std::chrono::December / 9 / 2026} + std::chrono::hours(10) +
+                          std::chrono::minutes(15) + std::chrono::milliseconds(30'123)};
+    RecordStore store_;
+    Cache cache_;
+    Api api_;
+};
+
+} // namespace
+
+TEST_F(ApiCacheTest, ListsCachedAnswersInTheSpecShape) {
+    store("Example.com", 1);
+    time_.steady += std::chrono::seconds(88);
+    auto r = call("GET", "/cache");
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    EXPECT_EQ(r.header("Content-Type"), "application/json");
+    EXPECT_EQ(r.body, json::parse(R"([{
+        "name": "example.com",
+        "type": "A",
+        "rcode": "NOERROR",
+        "records": [{"name": "example.com", "type": "A", "ttl": 300, "address": "192.0.2.1"}],
+        "ttl": 300,
+        "remaining": 212,
+        "cached": "2026-12-09T10:15:30.123Z"
+    }])"));
+}
+
+TEST_F(ApiCacheTest, FiltersByNormalisedNameAndType) {
+    store("a.test", 1);
+    store("a.test", 99);
+    store("b.test", 1);
+    EXPECT_EQ(listed("/cache"), (std::vector<std::string>{"a.test A", "a.test TYPE99", "b.test A"}));
+    EXPECT_EQ(listed("/cache?name=A.Test."), (std::vector<std::string>{"a.test A", "a.test TYPE99"}));
+    EXPECT_EQ(listed("/cache?type=a"), (std::vector<std::string>{"a.test A", "b.test A"}));
+    EXPECT_EQ(listed("/cache?type=TYPE99"), (std::vector<std::string>{"a.test TYPE99"}));
+    EXPECT_EQ(listed("/cache?name=a.test&type=A"), (std::vector<std::string>{"a.test A"}));
+    EXPECT_EQ(listed("/cache?name=c.test"), (std::vector<std::string>{}));
+}
+
+TEST_F(ApiCacheTest, RejectsBadFilters) {
+    EXPECT_EQ(call("GET", "/cache?type=BOGUS").status, 400);
+    EXPECT_EQ(call("GET", "/cache?name=").status, 400);
+    EXPECT_EQ(call("GET", "/cache?owner=x").status, 400);
+    EXPECT_EQ(call("GET", "/cache?name=a&name=b").status, 400);
+    EXPECT_EQ(call("DELETE", "/cache?type=BOGUS").status, 400);
+    EXPECT_EQ(call("GET", "/cache?name=%zz").status, 400);
+}
+
+TEST_F(ApiCacheTest, DeleteDropsMatchingAnswers) {
+    store("a.test", 1);
+    store("a.test", 28);
+    store("b.test", 1);
+    auto r = call("DELETE", "/cache?name=a.test&type=AAAA");
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    EXPECT_EQ(r.body, (json{{"deleted", 1}}));
+    EXPECT_EQ(listed("/cache"), (std::vector<std::string>{"a.test A", "b.test A"}));
+
+    r = call("DELETE", "/cache");
+    EXPECT_EQ(r.body, (json{{"deleted", 2}}));
+    EXPECT_EQ(listed("/cache"), (std::vector<std::string>{}));
+    EXPECT_EQ(cache_.size(), 0u);
+}
+
+TEST_F(ApiCacheTest, OmitsExpiredAnswers) {
+    store("a.test", 1, 10);
+    store("b.test", 1, 100);
+    time_.steady += std::chrono::seconds(10);
+    EXPECT_EQ(listed("/cache"), (std::vector<std::string>{"b.test A"}));
+}
+
+TEST_F(ApiCacheTest, NeedsTheKeyAndAllowsOnlyGetAndDelete) {
+    EXPECT_EQ(call("GET", "/cache", false).status, 401);
+    EXPECT_EQ(call("DELETE", "/cache", false).status, 401);
+    EXPECT_EQ(call("POST", "/cache").status, 405);
+    EXPECT_EQ(call("PUT", "/cache").status, 405);
+}
+
+TEST(ApiCache, IsNotFoundWhenTheCacheIsDisabled) {
+    auto store = std::move(*RecordStore::open(":memory:"));
+    Api api(store, std::nullopt);
+    EXPECT_EQ(api.handle(req("GET", "/cache")).status, 404);
+    EXPECT_EQ(api.handle(req("DELETE", "/cache")).status, 404);
 }

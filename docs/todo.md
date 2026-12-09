@@ -40,10 +40,10 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 5: Cache API and health (§3.4, §4)
 
-- [ ] JSON for a cached answer: supported types as `/records` fields when those can express the data, everything else as RFC 3597 hex.
-- [ ] `GET /cache` and `DELETE /cache` with `name` and `type` filters; 404 when disabled.
-- [ ] `GET /healthz` gains `started`, `upstreams`, `cache_size` and `query_log_size`, also on 503.
-- [ ] Integration tests for the cache API and the health fields, including that adding a record stops the cached answer being listed.
+- [x] JSON for a cached answer: supported types as `/records` fields when those can express the data, everything else as RFC 3597 hex.
+- [x] `GET /cache` and `DELETE /cache` with `name` and `type` filters; 404 when disabled.
+- [x] `GET /healthz` gains `started`, `upstreams`, `cache_size` and `query_log_size`, also on 503.
+- [x] Integration tests for the cache API and the health fields, including that adding a record stops the cached answer being listed.
 
 ## Phase 6: Web UI shell (§7.1)
 

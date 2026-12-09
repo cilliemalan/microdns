@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -10,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "microdns/cache.hpp"
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record_store.hpp"
 #include "microdns/static_files.hpp"
@@ -46,8 +48,8 @@ struct ApiResponse {
     std::string body_text() const;
 };
 
-// The HTTP API (spec §5, §7; v2 spec §4.3, §7) over a RecordStore, its zones
-// and the query log, plus the web client's static files. Transport adapters
+// The HTTP API (spec §5, §7; v2 spec §4.3, §7; v3 spec §3.4, §4) over a
+// RecordStore, its zones, the query log and the answer cache, plus the web client's static files. Transport adapters
 // turn their requests into ApiRequests and write the ApiResponse back.
 //
 // Thread safety: handle() is as thread-safe as the store.
@@ -60,11 +62,27 @@ public:
     // when it returns false.
     using HealthCheck = std::function<bool()>;
 
-    // With no key (or an empty key), every endpoint is open. With no health
-    // check, /healthz always reports ok. With no query log, /queries is 404.
-    // `query_log` must outlive the Api. The client's files are served without
-    // the key, like /healthz: they hold no secrets, and the page asks for the
-    // key itself.
+    struct Options {
+        // With no key (or an empty key), every endpoint is open.
+        std::optional<std::string> api_key;
+        // With no health check, /healthz always reports ok.
+        HealthCheck dns_running;
+        // With no query log, /queries is 404; otherwise it must outlive the Api.
+        QueryLogBuffer* query_log = nullptr;
+        // Served without the key, like /healthz: the files hold no secrets,
+        // and the page asks for the key itself.
+        StaticFiles client;
+        // With no cache, /cache is 404; otherwise it must outlive the Api.
+        Cache* cache = nullptr;
+        // Reported by /healthz (v3 spec §4): when the process started, and
+        // the upstreams as "address:port".
+        std::chrono::system_clock::time_point started = std::chrono::system_clock::now();
+        std::vector<std::string> upstreams;
+    };
+
+    Api(RecordStore& store, Options options);
+
+    // Shorthand for the Options of the same names.
     Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running = {},
         QueryLogBuffer* query_log = nullptr, StaticFiles client = {});
 
@@ -83,6 +101,8 @@ private:
     ApiResponse put_record(std::string_view id, const ApiRequest& request) const;
     ApiResponse delete_record(std::string_view id) const;
     ApiResponse get_queries(const ApiRequest& request) const;
+    ApiResponse cache(const ApiRequest& request) const;
+    ApiResponse healthz(std::string_view method) const;
     ApiResponse get_zones() const;
     ApiResponse put_zone(std::string_view name) const;
     ApiResponse delete_zone(std::string_view name) const;
@@ -93,6 +113,9 @@ private:
     HealthCheck dns_running_;
     QueryLogBuffer* query_log_;
     StaticFiles client_;
+    Cache* cache_;
+    std::chrono::system_clock::time_point started_;
+    std::vector<std::string> upstreams_;
 };
 
 // The JSON form of a query log entry (spec §7); "name" and "type" are

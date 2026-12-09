@@ -4,6 +4,7 @@
 #include <charconv>
 #include <format>
 
+#include "microdns/cache_json.hpp"
 #include "microdns/query_log.hpp"
 #include "microdns/record_json.hpp"
 #include "microdns/record_type.hpp"
@@ -193,6 +194,39 @@ std::expected<QueryLogFilter, std::string> parse_queries_query(std::string_view 
     return filter;
 }
 
+// Query parameters for /cache (v3 spec §3.4): `name` normalised as the
+// query log does, `type` as any type name the query log uses.
+std::expected<CacheFilter, std::string> parse_cache_query(std::string_view query) {
+    auto params = parse_query_string(query);
+    if (!params) {
+        return std::unexpected(std::string("malformed query string"));
+    }
+    CacheFilter filter;
+    for (const auto& [key, value] : *params) {
+        auto duplicate = [&] { return std::unexpected(std::format("query parameter '{}' given more than once", key)); };
+        if (key == "name") {
+            if (filter.name) {
+                return duplicate();
+            }
+            filter.name = normalise_query_name(value);
+            if (!filter.name) {
+                return std::unexpected(std::string("invalid name filter: empty name"));
+            }
+        } else if (key == "type") {
+            if (filter.type) {
+                return duplicate();
+            }
+            filter.type = qtype_from_name(value);
+            if (!filter.type) {
+                return std::unexpected(std::format("invalid type filter: unknown type '{}'", value));
+            }
+        } else {
+            return std::unexpected(std::format("unknown query parameter '{}'", key));
+        }
+    }
+    return filter;
+}
+
 } // namespace
 
 json query_log_entry_to_json(const QueryLogEntry& entry) {
@@ -264,13 +298,25 @@ std::optional<std::vector<std::pair<std::string, std::string>>> parse_query_stri
     return params;
 }
 
-Api::Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running,
-         QueryLogBuffer* query_log, StaticFiles client)
-    : store_(&store), dns_running_(std::move(dns_running)), query_log_(query_log), client_(client) {
-    if (api_key && !api_key->empty()) {
-        api_key_ = std::move(api_key);
+Api::Api(RecordStore& store, Options options)
+    : store_(&store), dns_running_(std::move(options.dns_running)), query_log_(options.query_log),
+      client_(options.client), cache_(options.cache), started_(options.started),
+      upstreams_(std::move(options.upstreams)) {
+    if (options.api_key && !options.api_key->empty()) {
+        api_key_ = std::move(options.api_key);
     }
 }
+
+Api::Api(RecordStore& store, std::optional<std::string> api_key, HealthCheck dns_running,
+         QueryLogBuffer* query_log, StaticFiles client)
+    : Api(store, [&] {
+          Options options;
+          options.api_key = std::move(api_key);
+          options.dns_running = std::move(dns_running);
+          options.query_log = query_log;
+          options.client = client;
+          return options;
+      }()) {}
 
 bool Api::authorized(const ApiRequest& request) const {
     if (!api_key_) {
@@ -305,13 +351,7 @@ ApiResponse Api::handle(const ApiRequest& request) const {
     }
 
     if (path == "/healthz") {
-        if (method != "GET") {
-            return error(405, "method not allowed");
-        }
-        if (dns_running_ && !dns_running_()) {
-            return json_response(503, json{{"status", "dns stopped"}});
-        }
-        return json_response(200, json{{"status", "ok"}});
+        return healthz(method);
     }
 
     if (!authorized(request)) {
@@ -331,6 +371,16 @@ ApiResponse Api::handle(const ApiRequest& request) const {
             return json_response(200, json{{"deleted", query_log_->clear()}});
         }
         return error(405, "method not allowed");
+    }
+
+    if (path == "/cache") {
+        if (!cache_) {
+            return error(404, "cache disabled");
+        }
+        if (method != "GET" && method != "DELETE") {
+            return error(405, "method not allowed");
+        }
+        return cache(request);
     }
 
     constexpr std::string_view zones_prefix = "/zones/";
@@ -561,6 +611,34 @@ ApiResponse Api::get_queries(const ApiRequest& request) const {
     json result = json::array();
     for (const auto& entry : query_log_->list(*filter)) {
         result.push_back(query_log_entry_to_json(entry));
+    }
+    return json_response(200, std::move(result));
+}
+
+ApiResponse Api::healthz(std::string_view method) const {
+    if (method != "GET") {
+        return error(405, "method not allowed");
+    }
+    const bool running = !dns_running_ || dns_running_();
+    return json_response(running ? 200 : 503,
+                         json{{"status", running ? "ok" : "dns stopped"},
+                              {"started", format_utc_millis(started_)},
+                              {"upstreams", upstreams_},
+                              {"cache_size", cache_ ? cache_->capacity() : 0},
+                              {"query_log_size", query_log_ ? query_log_->capacity() : 0}});
+}
+
+ApiResponse Api::cache(const ApiRequest& request) const {
+    auto filter = parse_cache_query(request.query);
+    if (!filter) {
+        return error(400, filter.error());
+    }
+    if (request.method == "DELETE") {
+        return json_response(200, json{{"deleted", cache_->erase(*filter)}});
+    }
+    json result = json::array();
+    for (const auto& answer : cache_->list(*filter)) {
+        result.push_back(cached_answer_to_json(answer));
     }
     return json_response(200, std::move(result));
 }

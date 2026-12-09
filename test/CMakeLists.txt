@@ -14,6 +14,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(microdns_tests
     answer_test.cpp
     api_test.cpp
+    cache_json_test.cpp
     cache_test.cpp
     config_test.cpp
     dependencies_test.cpp

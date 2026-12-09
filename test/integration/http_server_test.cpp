@@ -52,7 +52,7 @@ TEST_F(HttpServerTest, ReportsEphemeralPortAndServesHealthz) {
     ASSERT_TRUE(r);
     EXPECT_EQ(r->status, 200);
     EXPECT_EQ(r->header("content-type"), "application/json");
-    EXPECT_EQ(json::parse(r->body), (json{{"status", "ok"}}));
+    EXPECT_EQ(json::parse(r->body)["status"], "ok");
 }
 
 TEST_F(HttpServerTest, ServesClientFilesWithoutKey) {

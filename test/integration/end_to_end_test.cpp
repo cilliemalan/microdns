@@ -208,7 +208,7 @@ TEST_F(EndToEndTest, ApiKeyGuardsEverythingButHealthz) {
     auto health = http_request(http_port(), "GET", "/healthz");
     ASSERT_TRUE(health);
     EXPECT_EQ(health->status, 200);
-    EXPECT_EQ(json::parse(health->body), (json{{"status", "ok"}}));
+    EXPECT_EQ(json::parse(health->body)["status"], "ok");
 
     key_ = "s3cret";
     add({{"name", "x.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
@@ -220,7 +220,7 @@ TEST_F(EndToEndTest, HealthzIsOpenWithoutAKey) {
     auto health = http_request(http_port(), "GET", "/healthz");
     ASSERT_TRUE(health);
     EXPECT_EQ(health->status, 200);
-    EXPECT_EQ(json::parse(health->body), (json{{"status", "ok"}}));
+    EXPECT_EQ(json::parse(health->body)["status"], "ok");
 }
 
 // ---------------------------------------------------------------------------
