@@ -45,6 +45,7 @@ constexpr std::uint16_t MX = 15;
 constexpr std::uint16_t TXT = 16;
 constexpr std::uint16_t AAAA = 28;
 constexpr std::uint16_t SRV = 33;
+constexpr std::uint16_t TLSA = 52;
 constexpr std::uint16_t ANY = 255;
 
 constexpr std::uint8_t NOERROR = 0;
@@ -327,6 +328,8 @@ protected:
              {"port", 0}, {"target", "."}},
             {{"name", "10.2.0.192.in-addr.arpa"}, {"type", "PTR"}, {"target", "host.test"}},
             {{"name", "a.b.deep.test"}, {"type", "A"}, {"address", "192.0.2.20"}},
+            {{"name", "_25._tcp.mail.test"}, {"type", "TLSA"}, {"usage", 3}, {"selector", 1},
+             {"matching_type", 1}, {"data", "DEADBEEF00"}, {"ttl", 120}},
         }));
     }
 
@@ -410,6 +413,34 @@ TEST_P(DnsEndToEndTest, SrvTargetIsNotCompressed) {
     auto none = must_query("_none._tcp.test", SRV);
     ASSERT_EQ(none.answers.size(), 1u);
     EXPECT_EQ(none.answers[0].rdata, (Bytes{0, 0, 0, 0, 0, 0, 0}));
+}
+
+TEST_P(DnsEndToEndTest, Tlsa) {
+    auto r = must_query("_25._TCP.mail.test", TLSA);
+    EXPECT_EQ(r.header.rcode, NOERROR);
+    ASSERT_EQ(r.answers.size(), 1u);
+    EXPECT_EQ(r.answers[0].type, TLSA);
+    EXPECT_EQ(r.answers[0].ttl, 120u);
+    EXPECT_EQ(r.answers[0].rdata, (Bytes{3, 1, 1, 0xde, 0xad, 0xbe, 0xef, 0x00}));
+
+    // Other types at the name are NODATA; the record is listed with lowercase hex.
+    auto other = must_query("_25._tcp.mail.test", A);
+    EXPECT_EQ(other.header.rcode, NOERROR);
+    EXPECT_TRUE(other.answers.empty());
+    auto listed = json::parse(api("GET", "/records?type=tlsa").body);
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_EQ(listed[0]["data"], "deadbeef00");
+    EXPECT_EQ(listed[0]["usage"], 3);
+
+    // Replacing the record set changes the answer.
+    auto replaced = api("PUT", "/records?name=_25._tcp.mail.test&type=TLSA",
+                        json::array({{{"name", "_25._tcp.mail.test"}, {"type", "TLSA"}, {"usage", 2},
+                                      {"selector", 0}, {"matching_type", 2}, {"data", "01"}}})
+                            .dump());
+    EXPECT_EQ(replaced.status, 200) << replaced.body;
+    auto after = must_query("_25._tcp.mail.test", TLSA);
+    ASSERT_EQ(after.answers.size(), 1u);
+    EXPECT_EQ(after.answers[0].rdata, (Bytes{2, 0, 2, 0x01}));
 }
 
 TEST_P(DnsEndToEndTest, Ptr) {

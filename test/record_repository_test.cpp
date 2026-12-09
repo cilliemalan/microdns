@@ -44,6 +44,9 @@ RecordData mx(std::uint16_t preference, std::string_view exchange) {
 RecordData srv(std::uint16_t priority, std::uint16_t weight, std::uint16_t port, std::string_view target) {
     return SrvData{priority, weight, port, ok(SrvTarget::parse(target))};
 }
+RecordData tlsa(std::uint8_t usage, std::uint8_t selector, std::uint8_t matching_type, std::string_view hex) {
+    return TlsaData{usage, selector, matching_type, ok(TlsaAssociation::parse_hex(hex))};
+}
 RecordData ptr(std::string_view target) {
     return PtrData{ok(DomainName::parse(target, DomainName::Wildcard::forbidden))};
 }
@@ -109,6 +112,8 @@ TEST(RecordDataText, RoundTripsEveryType) {
         {srv(0, 0, 0, "."), "0 0 0 ."},
         {srv(65535, 65535, 65535, "t.test"), "65535 65535 65535 t.test"},
         {ptr("Host.Test"), "host.test"},
+        {tlsa(3, 1, 1, "ABCDEF"), "3 1 1 abcdef"},
+        {tlsa(255, 255, 255, "00"), "255 255 255 00"},
     };
     for (const auto& [data, text] : cases) {
         EXPECT_EQ(record_data_to_text(data), text);
@@ -130,6 +135,10 @@ TEST(RecordDataText, RejectsInvalidText) {
     EXPECT_FALSE(record_data_from_text(RecordType::SRV, "1 2 3 "));
     EXPECT_FALSE(record_data_from_text(RecordType::PTR, "*.test"));
     EXPECT_FALSE(record_data_from_text(RecordType::PTR, "."));
+    EXPECT_FALSE(record_data_from_text(RecordType::TLSA, "3 1 abcd"));
+    EXPECT_FALSE(record_data_from_text(RecordType::TLSA, "3 1 256 abcd"));
+    EXPECT_FALSE(record_data_from_text(RecordType::TLSA, "3 1 1 abc"));
+    EXPECT_FALSE(record_data_from_text(RecordType::TLSA, "3 1 1 "));
 }
 
 TEST(RecordRepository, NewMemoryDatabaseIsEmpty) {

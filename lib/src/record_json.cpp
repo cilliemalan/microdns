@@ -78,6 +78,7 @@ std::span<const std::string_view> type_fields(RecordType type) {
     static constexpr std::array<std::string_view, 2> mx{"preference", "exchange"};
     static constexpr std::array<std::string_view, 1> text{"text"};
     static constexpr std::array<std::string_view, 4> srv{"priority", "weight", "port", "target"};
+    static constexpr std::array<std::string_view, 4> tlsa{"usage", "selector", "matching_type", "data"};
     switch (type) {
     case RecordType::A:
     case RecordType::AAAA:
@@ -87,6 +88,8 @@ std::span<const std::string_view> type_fields(RecordType type) {
         return target;
     case RecordType::SRV:
         return srv;
+    case RecordType::TLSA:
+        return tlsa;
     case RecordType::MX:
         return mx;
     case RecordType::TXT:
@@ -118,6 +121,19 @@ std::expected<std::uint16_t, std::string> get_u16(const json& object, std::strin
         return std::unexpected(value.error());
     }
     return static_cast<std::uint16_t>(*value);
+}
+
+// Reads a required 8-bit unsigned integer field.
+std::expected<std::uint8_t, std::string> get_u8(const json& object, std::string_view field) {
+    auto it = object.find(field);
+    if (it == object.end()) {
+        return std::unexpected(std::format("missing field '{}'", field));
+    }
+    auto value = get_integer(*it, field, 0, 255);
+    if (!value) {
+        return std::unexpected(value.error());
+    }
+    return static_cast<std::uint8_t>(*value);
 }
 
 // Reads the required 'target' field as a non-wildcard name.
@@ -185,6 +201,29 @@ std::expected<RecordData, std::string> parse_data(const json& object, RecordType
             return std::unexpected(std::format("target: {}", target.error()));
         }
         return RecordData(SrvData{*priority, *weight, *port, std::move(*target)});
+    }
+    case RecordType::TLSA: {
+        auto usage = get_u8(object, "usage");
+        if (!usage) {
+            return std::unexpected(usage.error());
+        }
+        auto selector = get_u8(object, "selector");
+        if (!selector) {
+            return std::unexpected(selector.error());
+        }
+        auto matching_type = get_u8(object, "matching_type");
+        if (!matching_type) {
+            return std::unexpected(matching_type.error());
+        }
+        auto text = get_string(object, "data");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        auto data = TlsaAssociation::parse_hex(*text);
+        if (!data) {
+            return std::unexpected(std::move(data.error()));
+        }
+        return RecordData(TlsaData{*usage, *selector, *matching_type, std::move(*data)});
     }
     case RecordType::MX: {
         auto preference = get_u16(object, "preference");
@@ -309,6 +348,12 @@ json record_to_json(const Record& record) {
             out["target"] = srv.target.str();
         }
         void operator()(const PtrData& p) const { out["target"] = p.target.str(); }
+        void operator()(const TlsaData& t) const {
+            out["usage"] = t.usage;
+            out["selector"] = t.selector;
+            out["matching_type"] = t.matching_type;
+            out["data"] = t.data.hex();
+        }
     };
     std::visit(Visitor{out}, record.data);
     return out;

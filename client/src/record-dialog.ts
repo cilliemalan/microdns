@@ -22,7 +22,7 @@ import { setItems } from "./select.ts"
 interface DataField {
   key: string
   label: string
-  kind: "text" | "textarea" | "u16"
+  kind: "text" | "textarea" | "u8" | "u16"
   placeholder?: string
 }
 
@@ -49,7 +49,15 @@ export const dataFields: Record<RecordType, DataField[]> = {
     { key: "port", label: "Port", kind: "u16", placeholder: "8080" },
     target("Target", "web.example.test"),
   ],
+  TLSA: [
+    { key: "usage", label: "Usage", kind: "u8", placeholder: "3" },
+    { key: "selector", label: "Selector", kind: "u8", placeholder: "1" },
+    { key: "matching_type", label: "Matching type", kind: "u8", placeholder: "1" },
+    { key: "data", label: "Association data", kind: "text", placeholder: "hex, e.g. 2bb0…" },
+  ],
 }
+
+const isNumber = (field: DataField) => field.kind === "u8" || field.kind === "u16"
 
 export interface RecordDialogContext {
   // A record was added or changed.
@@ -78,8 +86,8 @@ function dataField(field: DataField): HTMLElement {
   element.innerHTML = `
     <ui-field-label></ui-field-label>
     ${
-      field.kind === "u16"
-        ? numberInput(65535, placeholder)
+      isNumber(field)
+        ? numberInput(field.kind === "u8" ? 255 : 65535, placeholder)
         : field.kind === "textarea"
           ? `<ui-textarea><textarea rows="3"></textarea></ui-textarea>`
           : `<ui-input><input autocomplete="off" spellcheck="false" placeholder="${placeholder}" /></ui-input>`
@@ -158,7 +166,7 @@ export function createRecordDialog(host: HTMLElement, context: RecordDialogConte
         const input = control(element)
         const value = values.get(field.key)
         if (value !== undefined) {
-          input.value = (field.kind === "u16" ? value : String(value ?? "")) as never
+          input.value = (isNumber(field) ? value : String(value ?? "")) as never
         }
         input.addEventListener("valuechange", (event) => {
           values.set(field.key, (event as CustomEvent<{ value: string | number | null }>).detail.value)
@@ -194,7 +202,7 @@ export function createRecordDialog(host: HTMLElement, context: RecordDialogConte
     const record: Record<string, unknown> = { name: name.value.trim(), type: recordType }
     for (const field of dataFields[recordType]) {
       const value = values.get(field.key)
-      if (field.kind === "u16") {
+      if (isNumber(field)) {
         if (typeof value === "number") {
           record[field.key] = value
         }

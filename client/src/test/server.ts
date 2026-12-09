@@ -93,6 +93,14 @@ const fields: Record<RecordType, string[]> = {
   TXT: ["text"],
   MX: ["preference", "exchange"],
   SRV: ["priority", "weight", "port", "target"],
+  TLSA: ["usage", "selector", "matching_type", "data"],
+}
+
+function u8(value: unknown, field: string): number {
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 255) {
+    throw new HttpError(400, `${field} must be an integer 0-255`)
+  }
+  return value as number
 }
 
 function u16(value: unknown, field: string): number {
@@ -181,6 +189,18 @@ function parseRecord(input: unknown): NewRecord & { ttl: number } {
         weight: u16(body.weight, "weight"),
         port: u16(body.port, "port"),
         target: target(body.target, "target", true),
+      }
+    case "TLSA":
+      if (typeof body.data !== "string" || !/^([0-9a-fA-F]{2}){1,4096}$/.test(body.data)) {
+        throw new HttpError(400, "TLSA data must be 1-4096 bytes of hex")
+      }
+      return {
+        ...base,
+        type: "TLSA",
+        usage: u8(body.usage, "usage"),
+        selector: u8(body.selector, "selector"),
+        matching_type: u8(body.matching_type, "matching_type"),
+        data: body.data.toLowerCase(),
       }
   }
 }

@@ -42,6 +42,12 @@ describe("helpers", () => {
     ])
   })
 
+  test("TLSA data is formatted like dig", () => {
+    expect(
+      formatData({ type: "TLSA", usage: 3, selector: 1, matching_type: 1, data: "deadbeef" }),
+    ).toBe("3 1 1 deadbeef")
+  })
+
   test("records sort by name and then type", () => {
     expect(sortRecords(records).map((record) => `${record.name} ${record.type}`)).toEqual([
       "1.0.0.10.in-addr.arpa PTR",
@@ -304,6 +310,46 @@ test("Add opens a dialog whose fields follow the type, and adds the record", asy
     owner: "ci",
   })
   expect(rows()).toEqual([["example.test", "MX", "10 mail.example.test", "300", "ci"]])
+})
+
+test("a TLSA record is added through its own fields and edited with them filled in", async () => {
+  const server: FakeServer = { records: [] }
+  const seen = fakeServer(server)
+  const user = userEvent.setup()
+  mount()
+  const region = within(await screen.findByRole("region", { name: "Records" }))
+  await region.findByText("0 records")
+  await settle()
+
+  await user.click(region.getByRole("button", { name: "Add record" }))
+  const add = await dialog("Add record")
+  await user.click(add.getByRole("combobox", { name: "Record type" }))
+  await user.click(await screen.findByRole("option", { name: "TLSA" }))
+  await settle()
+  await user.type(field(add, "Record name"), "_25._tcp.mx.example.test")
+  await user.type(field(add, "Usage"), "3")
+  await user.type(field(add, "Selector"), "1")
+  await user.type(field(add, "Matching type"), "1")
+  await user.type(field(add, "Association data"), "ABCDEF01")
+  await user.click(add.getByRole("button", { name: "Save" }))
+
+  await region.findByText("1 record")
+  expect(seen.find((request) => request.method === "POST")?.body).toEqual({
+    name: "_25._tcp.mx.example.test",
+    type: "TLSA",
+    usage: 3,
+    selector: 1,
+    matching_type: 1,
+    data: "ABCDEF01",
+    ttl: 0,
+  })
+  expect(rows()).toEqual([["_25._tcp.mx.example.test", "TLSA", "3 1 1 abcdef01", "0", ""]])
+
+  await user.click(region.getByRole("button", { name: /^Edit/ }))
+  const editDialog = await dialog("Edit _25._tcp.mx.example.test TLSA")
+  expect(field(editDialog, "Usage").value).toBe("3")
+  expect(field(editDialog, "Matching type").value).toBe("1")
+  expect(field(editDialog, "Association data").value).toBe("abcdef01")
 })
 
 test("a server error stays in the dialog with the input", async () => {

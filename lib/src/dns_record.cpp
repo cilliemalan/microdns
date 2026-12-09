@@ -41,6 +41,14 @@ struct RdataEncoder {
 
     void operator()(const PtrData& ptr) const { compressor.encode(writer, ptr.target); }
 
+    // RFC 6698 §2.1: three one-byte fields, then the association data.
+    void operator()(const TlsaData& tlsa) const {
+        writer.u8(tlsa.usage);
+        writer.u8(tlsa.selector);
+        writer.u8(tlsa.matching_type);
+        writer.bytes(tlsa.data.bytes());
+    }
+
     void operator()(const TxtData& txt) const {
         const std::string& text = txt.text();
         std::size_t pos = 0;

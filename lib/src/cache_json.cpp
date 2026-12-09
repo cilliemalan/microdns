@@ -107,6 +107,19 @@ std::optional<RecordData> data_from_rdata(RecordType type, std::span<const std::
         }
         return RecordData(SrvData{*priority, *weight, *port, std::move(*target)});
     }
+    case RecordType::TLSA: {
+        auto usage = reader.u8();
+        auto selector = reader.u8();
+        auto matching_type = reader.u8();
+        if (!usage || !selector || !matching_type) {
+            return std::nullopt;
+        }
+        auto data = TlsaAssociation::from_bytes(rdata.subspan(3));
+        if (!data) {
+            return std::nullopt;
+        }
+        return RecordData(TlsaData{*usage, *selector, *matching_type, std::move(*data)});
+    }
     case RecordType::TXT: {
         if (rdata.empty()) {
             return std::nullopt;

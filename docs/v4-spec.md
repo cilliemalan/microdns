@@ -7,6 +7,7 @@ v4 extends [v3](v3-spec.md). Everything in the v1, v2 and v3 specifications stil
 v4 adds:
 
 - **Faults**: rules that make a name, or a name and type, answer SERVFAIL or get no reply at all, so a client's temporary-error paths can be tested ([ADR 0005](adr/0005-faults-are-rules-beside-records.md)).
+- **TLSA records** (RFC 6698), so DANE lookups can be tested (§3).
 
 ## 2. Faults
 
@@ -64,8 +65,31 @@ A fault in JSON; `type` and `owner` are left out when absent:
 - **Delete** on a row asks for confirmation, then sends `DELETE /faults/{id}`. **Delete all faults** asks for confirmation stating the count, then sends `DELETE /faults?all=true`.
 - The query log shows the source `fault` as a badge and an RCODE of null as "no reply".
 
-## 3. Tests
+## 3. TLSA records
+
+### 3.1 Definition
+
+TLSA (type 52) joins the stored types of v1 §3.1 and v2 §3.1:
+
+| Type | Fields | Rules |
+|---|---|---|
+| TLSA | `usage`, `selector`, `matching_type`, `data` | Each number is 0–255; values without an assigned meaning are accepted. `data` is the certificate association data in hex: an even number of hex digits, 2–8192 of them (1–4096 bytes), in either case, with no spaces or prefix. It is output in lowercase. |
+
+The v1 name rules already allow TLSA names such as `_25._tcp.mx.example.test`. Two TLSA records are duplicates (v1 §3.2) when their numbers and their data bytes are equal, whatever the case of the hex they were given in.
+
+A TLSA record is stored, listed, filtered, replaced (`PUT /records`), edited and deleted like every other type, and answers queries for type 52 the same way, wildcards and CNAME chains included. Its RDATA on the wire is the three numbers as one byte each, then the data bytes (RFC 6698 §2.1). In the `data` column it is stored as `<usage> <selector> <matching_type> <hex>`, so no schema change is needed.
+
+A TLSA record in a cached forwarded answer is shown in `GET /cache` with the same fields; one whose RDATA is shorter than 4 bytes or longer than the limit above is shown in the RFC 3597 form (v3 §3.4). The query log names the type `TLSA`, and `TLSA` is accepted wherever a type name is (`/queries?type=`, `/records?type=`, faults).
+
+Without DNSSEC signing no resolver treats these answers as authenticated: this covers lookup and parsing, not a passing DANE check.
+
+### 3.2 Web UI
+
+TLSA is offered wherever the record types are: the records view's type filter, the record dialog, and the faults dialog. The dialog shows Usage, Selector and Matching type as number inputs (0–255) and Association data as a text input. The records table shows the data as `<usage> <selector> <matching_type> <hex>`, like `dig`.
+
+## 4. Tests
 
 - Unit tests for the fault set (matching, precedence of a typed fault, replacement, removal by id, owner and all, ordering), the fault JSON, the answer logic with a fault, and the query log forms.
 - Integration tests through a whole server with an in-process upstream: SERVFAIL and no reply over UDP and TCP, for a name inside a zone and a forwarded name, a fault over a local record, and that removing the fault restores the earlier answer.
 - Client tests for the faults view and the query log's fault rows.
+- Unit tests for TLSA: JSON parsing and output (ranges, hex rules, case), the stored text form, the RDATA wire form, duplicates, and the cache's reading of relayed TLSA RDATA. Integration tests that add a TLSA record over the API and read the exact RDATA back over UDP and TCP. Client tests for the TLSA dialog fields and table text.

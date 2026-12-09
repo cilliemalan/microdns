@@ -73,6 +73,16 @@ TEST(CachedRecordJson, MxAndSrvIncludingTheRoot) {
                     {"weight", 2}, {"port", 443}, {"target", "sip.example.com"}}));
 }
 
+TEST(CachedRecordJson, TlsaUsesRecordsFields) {
+    EXPECT_EQ(cached_record_to_json(opaque(52, {3, 1, 1, 0xAB, 0x0C})),
+              (json{{"name", "www.example.com"}, {"type", "TLSA"}, {"ttl", 300}, {"usage", 3},
+                    {"selector", 1}, {"matching_type", 1}, {"data", "ab0c"}}));
+    // No association data, or too much of it.
+    EXPECT_EQ(cached_record_to_json(opaque(52, {3, 1, 1}))["data"], "\\# 3 030101");
+    EXPECT_TRUE(cached_record_to_json(opaque(52, Bytes(3 + 4097, 1))).contains("data"));
+    EXPECT_FALSE(cached_record_to_json(opaque(52, Bytes(3 + 4097, 1))).contains("usage"));
+}
+
 TEST(CachedRecordJson, TxtStringsAreJoined) {
     Bytes rdata{3, 'a', 'b', 'c', 2, 'd', 'e'};
     EXPECT_EQ(cached_record_to_json(opaque(16, rdata))["text"], "abcde");

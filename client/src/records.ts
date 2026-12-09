@@ -37,6 +37,8 @@ export function formatData(record: RecordData): string {
       return `${record.preference} ${record.exchange}`
     case "SRV":
       return `${record.priority} ${record.weight} ${record.port} ${record.target}`
+    case "TLSA":
+      return `${record.usage} ${record.selector} ${record.matching_type} ${record.data}`
   }
 }
 

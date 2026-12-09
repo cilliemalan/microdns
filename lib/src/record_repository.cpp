@@ -192,6 +192,9 @@ std::string record_data_to_text(const RecordData& data) {
             return std::format("{} {} {} {}", srv.priority, srv.weight, srv.port, srv.target.str());
         }
         std::string operator()(const PtrData& p) const { return p.target.str(); }
+        std::string operator()(const TlsaData& t) const {
+            return std::format("{} {} {} {}", t.usage, t.selector, t.matching_type, t.data.hex());
+        }
     };
     return std::visit(Visitor{}, data);
 }
@@ -275,6 +278,21 @@ std::expected<RecordData, std::string> record_data_from_text(RecordType type, st
             return std::unexpected(std::move(target.error()));
         }
         return RecordData(SrvData{*priority, *weight, *port, std::move(*target)});
+    }
+    case RecordType::TLSA: {
+        std::string_view rest = text;
+        auto usage = take_u16(rest);
+        auto selector = usage ? take_u16(rest) : std::nullopt;
+        auto matching_type = selector ? take_u16(rest) : std::nullopt;
+        if (!matching_type || *usage > 255 || *selector > 255 || *matching_type > 255) {
+            return std::unexpected(std::format("invalid TLSA data '{}'", text));
+        }
+        auto data = TlsaAssociation::parse_hex(rest);
+        if (!data) {
+            return std::unexpected(std::move(data.error()));
+        }
+        return RecordData(TlsaData{static_cast<std::uint8_t>(*usage), static_cast<std::uint8_t>(*selector),
+                                   static_cast<std::uint8_t>(*matching_type), std::move(*data)});
     }
     }
     return std::unexpected("unsupported record type");

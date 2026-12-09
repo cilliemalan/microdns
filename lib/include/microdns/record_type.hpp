@@ -9,7 +9,7 @@
 namespace microdns {
 
 // The record types microdns stores (spec §1). The enumerator values are the
-// DNS numeric type codes (RFC 1035, RFC 3596, RFC 2782).
+// DNS numeric type codes (RFC 1035, RFC 3596, RFC 2782, RFC 6698).
 enum class RecordType : std::uint16_t {
     A = 1,
     CNAME = 5,
@@ -18,6 +18,7 @@ enum class RecordType : std::uint16_t {
     TXT = 16,
     AAAA = 28,
     SRV = 33,
+    TLSA = 52,
 };
 
 // Parses a type name case-insensitively ("aaaa" -> AAAA). On failure returns

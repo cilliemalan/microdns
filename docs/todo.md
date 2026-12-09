@@ -26,9 +26,12 @@ through microdns: a name either has records, is denied by a zone, or is forwarde
 
 DANE needs them, and `POST /records` answers `unsupported record type 'TLSA'`.
 
-- [ ] Add the `TLSA` type: `usage`, `selector`, `matching_type` (each 0–255) and `data` (hex), at names such as
-  `_25._tcp.mx.example.test`. Store, answer, list, edit and show it in the web UI like the other types.
-- [ ] Unit and integration tests, including the wire form of the record data.
+- [x] Add the `TLSA` type: `usage`, `selector`, `matching_type` (each 0–255) and `data` (hex), at names such as
+  `_25._tcp.mx.example.test`. Store, answer, list, edit and show it in the web UI like the other types. (v4 spec §3:
+  hex in either case, 1–4096 bytes, output lowercase; stored as `<usage> <selector> <matching_type> <hex>` with no
+  schema change; shown in `GET /cache` with the same fields.)
+- [x] Unit and integration tests, including the wire form of the record data. (`DnsEndToEndTest.Tlsa` checks the
+  RDATA over UDP and TCP and a `PUT` replacement.)
 
 Without DNSSEC signing a resolver will not treat these answers as authenticated, so this covers lookup and parsing,
 not a passing DANE check. Signing zones is not asked for.

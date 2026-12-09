@@ -12,6 +12,7 @@ TEST(RecordType, ParsesCaseInsensitively) {
     EXPECT_EQ(microdns::parse_record_type("mX"), RecordType::MX);
     EXPECT_EQ(microdns::parse_record_type("srv"), RecordType::SRV);
     EXPECT_EQ(microdns::parse_record_type("Ptr"), RecordType::PTR);
+    EXPECT_EQ(microdns::parse_record_type("tlsa"), RecordType::TLSA);
 }
 
 TEST(RecordType, RejectsUnsupportedTypes) {
@@ -30,6 +31,7 @@ TEST(RecordType, FormatsUppercase) {
     EXPECT_EQ(microdns::to_string(RecordType::MX), "MX");
     EXPECT_EQ(microdns::to_string(RecordType::SRV), "SRV");
     EXPECT_EQ(microdns::to_string(RecordType::PTR), "PTR");
+    EXPECT_EQ(microdns::to_string(RecordType::TLSA), "TLSA");
 }
 
 TEST(RecordType, HasDnsTypeCodes) {
@@ -40,6 +42,7 @@ TEST(RecordType, HasDnsTypeCodes) {
     EXPECT_EQ(microdns::type_code(RecordType::AAAA), 28);
     EXPECT_EQ(microdns::type_code(RecordType::PTR), 12);
     EXPECT_EQ(microdns::type_code(RecordType::SRV), 33);
+    EXPECT_EQ(microdns::type_code(RecordType::TLSA), 52);
 }
 
 TEST(RecordType, MapsCodesBack) {
@@ -47,6 +50,7 @@ TEST(RecordType, MapsCodesBack) {
     EXPECT_EQ(microdns::record_type_from_code(15), RecordType::MX);
     EXPECT_EQ(microdns::record_type_from_code(12), RecordType::PTR);
     EXPECT_EQ(microdns::record_type_from_code(33), RecordType::SRV);
+    EXPECT_EQ(microdns::record_type_from_code(52), RecordType::TLSA);
     EXPECT_EQ(microdns::record_type_from_code(2), std::nullopt);   // NS
     EXPECT_EQ(microdns::record_type_from_code(255), std::nullopt); // ANY
 }

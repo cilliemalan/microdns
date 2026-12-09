@@ -104,8 +104,9 @@ private:
 
 // The canonical text stored in the `data` column: the address for A and
 // AAAA (canonical IPv6), the target for CNAME and PTR, "<preference>
-// <exchange>" for MX, "<priority> <weight> <port> <target>" for SRV, and the
-// joined text for TXT.
+// <exchange>" for MX, "<priority> <weight> <port> <target>" for SRV,
+// "<usage> <selector> <matching_type> <hex>" for TLSA, and the joined text
+// for TXT.
 std::string record_data_to_text(const RecordData& data);
 
 // Parses `data` column text back into record data of the given type.

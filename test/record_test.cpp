@@ -91,6 +91,7 @@ TEST(RecordData, DeterminesType) {
     EXPECT_EQ(record_type_of(ok(TxtData::parse("hi"))), RecordType::TXT);
     EXPECT_EQ(record_type_of(SrvData{1, 2, 3, ok(SrvTarget::parse("t.test"))}), RecordType::SRV);
     EXPECT_EQ(record_type_of(PtrData{name("x.test")}), RecordType::PTR);
+    EXPECT_EQ(record_type_of(TlsaData{3, 1, 1, ok(TlsaAssociation::parse_hex("ab"))}), RecordType::TLSA);
 }
 
 TEST(Ttl, AcceptsRange) {
@@ -151,4 +152,40 @@ TEST(Record, DuplicatesCompareType) {
     Record v6a{.id = {}, .name = name("x.test"), .ttl = 0, .owner = {}, .data = ok(Ipv6Address::parse("2001:db8::1"))};
     Record v6b{.id = {}, .name = name("x.test"), .ttl = 0, .owner = {}, .data = ok(Ipv6Address::parse("2001:DB8:0::0:1"))};
     EXPECT_TRUE(is_duplicate(v6a, v6b));
+}
+
+TEST(TlsaAssociation, ParsesHexInEitherCaseAndPrintsLowercase) {
+    auto data = ok(TlsaAssociation::parse_hex("00aBcDeF09"));
+    EXPECT_EQ(data.bytes(), (std::vector<std::uint8_t>{0x00, 0xab, 0xcd, 0xef, 0x09}));
+    EXPECT_EQ(data.hex(), "00abcdef09");
+    EXPECT_EQ(ok(TlsaAssociation::parse_hex("ABCDEF")), ok(TlsaAssociation::parse_hex("abcdef")));
+}
+
+TEST(TlsaAssociation, RejectsBadHex) {
+    for (const char* text : {"", "a", "abc", "zz", "0x00", "ab cd", "ab\n", "-1"}) {
+        EXPECT_FALSE(TlsaAssociation::parse_hex(text).has_value()) << text;
+    }
+}
+
+TEST(TlsaAssociation, LimitsTheLength) {
+    EXPECT_TRUE(TlsaAssociation::parse_hex(std::string(8192, 'f')).has_value());
+    auto too_long = TlsaAssociation::parse_hex(std::string(8194, 'f'));
+    ASSERT_FALSE(too_long.has_value());
+    EXPECT_NE(too_long.error().find("4097 bytes"), std::string::npos);
+
+    std::vector<std::uint8_t> bytes(4096, 1);
+    EXPECT_TRUE(TlsaAssociation::from_bytes(bytes).has_value());
+    bytes.push_back(1);
+    EXPECT_FALSE(TlsaAssociation::from_bytes(bytes).has_value());
+    EXPECT_FALSE(TlsaAssociation::from_bytes({}).has_value());
+}
+
+TEST(Duplicates, TlsaComparesBytesNotHexCase) {
+    auto tlsa = [](std::string_view hex, std::uint8_t usage = 3) {
+        return Record{.id = {}, .name = name("_25._tcp.mx.test"), .ttl = 0, .owner = {},
+                      .data = TlsaData{usage, 1, 1, ok(TlsaAssociation::parse_hex(hex))}};
+    };
+    EXPECT_TRUE(is_duplicate(tlsa("ABCD"), tlsa("abcd")));
+    EXPECT_FALSE(is_duplicate(tlsa("abcd"), tlsa("abce")));
+    EXPECT_FALSE(is_duplicate(tlsa("abcd"), tlsa("abcd", 2)));
 }

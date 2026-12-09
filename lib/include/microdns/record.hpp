@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "microdns/domain_name.hpp"
 #include "microdns/record_type.hpp"
@@ -86,6 +88,42 @@ struct PtrData {
     friend bool operator==(const PtrData&, const PtrData&) = default;
 };
 
+// The certificate association data of a TLSA record: 1-4096 bytes, given
+// and shown as hex (v4 spec §3.1).
+class TlsaAssociation {
+public:
+    static constexpr std::size_t max_length = 4096;
+
+    // Parses an even number of hex digits in either case.
+    static std::expected<TlsaAssociation, std::string> parse_hex(std::string_view text);
+
+    // Takes raw bytes, e.g. from RDATA; fails when empty or too long.
+    static std::expected<TlsaAssociation, std::string> from_bytes(std::span<const std::uint8_t> bytes);
+
+    const std::vector<std::uint8_t>& bytes() const { return bytes_; }
+
+    // Lowercase hex.
+    std::string hex() const;
+
+    friend bool operator==(const TlsaAssociation&, const TlsaAssociation&) = default;
+
+private:
+    explicit TlsaAssociation(std::vector<std::uint8_t> bytes) : bytes_(std::move(bytes)) {}
+
+    std::vector<std::uint8_t> bytes_;
+};
+
+// Data of a TLSA record (RFC 6698): certificate usage, selector, matching
+// type and the certificate association data.
+struct TlsaData {
+    std::uint8_t usage;
+    std::uint8_t selector;
+    std::uint8_t matching_type;
+    TlsaAssociation data;
+
+    friend bool operator==(const TlsaData&, const TlsaData&) = default;
+};
+
 // Data of a TXT record: UTF-8 text of at most 4096 bytes, held joined. The
 // wire encoding splits it into 255-byte character strings.
 class TxtData {
@@ -106,7 +144,7 @@ private:
 
 // The type-specific data of a record; the alternative determines the type.
 using RecordData =
-    std::variant<Ipv4Address, Ipv6Address, CnameData, MxData, TxtData, SrvData, PtrData>;
+    std::variant<Ipv4Address, Ipv6Address, CnameData, MxData, TxtData, SrvData, PtrData, TlsaData>;
 
 RecordType record_type_of(const RecordData& data);
 

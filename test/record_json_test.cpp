@@ -236,3 +236,54 @@ TEST(RecordToJson, RoundTrips) {
     EXPECT_TRUE(is_duplicate(first, second));
     EXPECT_EQ(second.ttl, 30u);
 }
+
+TEST(RecordFromJson, ParsesTlsa) {
+    auto r = parse_ok({{"name", "_25._tcp.MX.example.test"}, {"type", "tlsa"}, {"usage", 3},
+                       {"selector", 1}, {"matching_type", 1}, {"data", "0A0b0C"}});
+    EXPECT_EQ(r.name.str(), "_25._tcp.mx.example.test");
+    EXPECT_EQ(r.type(), RecordType::TLSA);
+    const auto& tlsa = std::get<TlsaData>(r.data);
+    EXPECT_EQ(tlsa.usage, 3);
+    EXPECT_EQ(tlsa.selector, 1);
+    EXPECT_EQ(tlsa.matching_type, 1);
+    EXPECT_EQ(tlsa.data.bytes(), (std::vector<std::uint8_t>{0x0a, 0x0b, 0x0c}));
+}
+
+TEST(RecordFromJson, ValidatesTlsaFields) {
+    const json base = {{"name", "_443._tcp.test"}, {"type", "TLSA"}, {"usage", 0},
+                       {"selector", 0}, {"matching_type", 0}, {"data", "ab"}};
+    for (const char* field : {"usage", "selector", "matching_type", "data"}) {
+        json missing = base;
+        missing.erase(field);
+        expect_error_contains(missing, std::format("'{}'", field));
+    }
+    for (const char* field : {"usage", "selector", "matching_type"}) {
+        for (json value : {json(-1), json(256), json("1"), json(1.5)}) {
+            json bad = base;
+            bad[field] = value;
+            expect_error_contains(bad, std::format("'{}'", field));
+        }
+        json max = base;
+        max[field] = 255;
+        parse_ok(max);
+    }
+    for (json value : {json(""), json("abc"), json("xy"), json("ab cd"), json(12)}) {
+        json bad = base;
+        bad["data"] = value;
+        auto error = parse_error(bad);
+        EXPECT_TRUE(error.find("data") != std::string::npos || error.find("TLSA") != std::string::npos)
+            << value.dump() << " -> " << error;
+    }
+    json extra = base;
+    extra["target"] = "t.test";
+    expect_error_contains(extra, "unexpected field 'target'");
+}
+
+TEST(RecordToJson, WritesTlsaWithLowercaseHex) {
+    auto r = parse_ok({{"name", "_25._tcp.mx.test"}, {"type", "TLSA"}, {"usage", 3}, {"selector", 1},
+                       {"matching_type", 2}, {"data", "DEADBEEF"}, {"ttl", 60}});
+    r.id = "4";
+    EXPECT_EQ(record_to_json(r), (json{{"id", "4"}, {"name", "_25._tcp.mx.test"}, {"type", "TLSA"},
+                                       {"ttl", 60}, {"usage", 3}, {"selector", 1}, {"matching_type", 2},
+                                       {"data", "deadbeef"}}));
+}

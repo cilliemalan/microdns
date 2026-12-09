@@ -108,6 +108,64 @@ std::expected<TxtData, std::string> TxtData::parse(std::string_view text) {
     return TxtData(std::string(text));
 }
 
+std::expected<TlsaAssociation, std::string> TlsaAssociation::parse_hex(std::string_view text) {
+    if (text.empty()) {
+        return std::unexpected("TLSA data must not be empty");
+    }
+    if (text.size() % 2 != 0) {
+        return std::unexpected("TLSA data must have an even number of hex digits");
+    }
+    if (text.size() / 2 > max_length) {
+        return std::unexpected(std::format("TLSA data is {} bytes long; the maximum is {}",
+                                           text.size() / 2, max_length));
+    }
+    auto digit = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    };
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(text.size() / 2);
+    for (std::size_t i = 0; i < text.size(); i += 2) {
+        const int high = digit(text[i]);
+        const int low = digit(text[i + 1]);
+        if (high < 0 || low < 0) {
+            return std::unexpected("TLSA data must contain only hex digits");
+        }
+        bytes.push_back(static_cast<std::uint8_t>(high * 16 + low));
+    }
+    return TlsaAssociation(std::move(bytes));
+}
+
+std::expected<TlsaAssociation, std::string> TlsaAssociation::from_bytes(std::span<const std::uint8_t> bytes) {
+    if (bytes.empty()) {
+        return std::unexpected("TLSA data must not be empty");
+    }
+    if (bytes.size() > max_length) {
+        return std::unexpected(std::format("TLSA data is {} bytes long; the maximum is {}",
+                                           bytes.size(), max_length));
+    }
+    return TlsaAssociation(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+}
+
+std::string TlsaAssociation::hex() const {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes_.size() * 2);
+    for (std::uint8_t byte : bytes_) {
+        out += digits[byte >> 4];
+        out += digits[byte & 0x0f];
+    }
+    return out;
+}
+
 RecordType record_type_of(const RecordData& data) {
     struct Visitor {
         RecordType operator()(const Ipv4Address&) const { return RecordType::A; }
@@ -117,6 +175,7 @@ RecordType record_type_of(const RecordData& data) {
         RecordType operator()(const TxtData&) const { return RecordType::TXT; }
         RecordType operator()(const SrvData&) const { return RecordType::SRV; }
         RecordType operator()(const PtrData&) const { return RecordType::PTR; }
+        RecordType operator()(const TlsaData&) const { return RecordType::TLSA; }
     };
     return std::visit(Visitor{}, data);
 }

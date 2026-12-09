@@ -148,6 +148,7 @@ Records have a `name`, a `type`, an optional `ttl` (default 0), an optional
 | `MX` | `preference`, `exchange` |
 | `SRV` | `priority`, `weight`, `port` (each 0–65535), `target` (a name, or `.` for "service not available") |
 | `PTR` | `target` |
+| `TLSA` | `usage`, `selector`, `matching_type` (each 0–255), `data` (hex, 1–4096 bytes; returned lowercase) |
 
 ```sh
 API=http://localhost:8080
@@ -163,7 +164,9 @@ curl -s -X POST $API/records -H "$AUTH" -H 'Content-Type: application/json' \
          {"name": "example.test", "type": "TXT", "text": "v=spf1 -all", "owner": "deploy-42"},
          {"name": "_http._tcp.example.test", "type": "SRV",
           "priority": 10, "weight": 5, "port": 8080, "target": "web.example.test"},
-         {"name": "5.0.0.10.in-addr.arpa", "type": "PTR", "target": "web.example.test"}]'
+         {"name": "5.0.0.10.in-addr.arpa", "type": "PTR", "target": "web.example.test"},
+         {"name": "_25._tcp.mail.example.test", "type": "TLSA", "usage": 3, "selector": 1,
+          "matching_type": 1, "data": "2bb0e3c1f9a0d8e7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a3928170605"}]'
 
 # Replace every record at a name and type in one step, whatever their owner.
 # DNS clients see either the old set or the new one, never neither.

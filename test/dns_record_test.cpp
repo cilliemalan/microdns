@@ -18,6 +18,8 @@ using microdns::NameCompressor;
 using microdns::PtrData;
 using microdns::SrvData;
 using microdns::SrvTarget;
+using microdns::TlsaAssociation;
+using microdns::TlsaData;
 using microdns::RecordData;
 using microdns::TxtData;
 using microdns::WireName;
@@ -84,6 +86,11 @@ TEST(Rdata, EncodesTheNullMxAsTheRoot) {
 TEST(Rdata, EncodesAnSrv) {
     EXPECT_EQ(rdata_of(SrvData{1, 0x0203, 8080, SrvTarget::parse("web.test").value()}),
               (Bytes{0, 1, 2, 3, 0x1f, 0x90, 3, 'w', 'e', 'b', 4, 't', 'e', 's', 't', 0}));
+}
+
+TEST(Rdata, EncodesATlsa) {
+    EXPECT_EQ(rdata_of(TlsaData{3, 1, 2, TlsaAssociation::parse_hex("DEADbeef").value()}),
+              (Bytes{3, 1, 2, 0xde, 0xad, 0xbe, 0xef}));
 }
 
 TEST(Rdata, EncodesAnSrvWithNoServiceAsTheRoot) {

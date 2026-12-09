@@ -31,16 +31,17 @@ export interface Health {
   query_log_size: number
 }
 
-export const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR"] as const
+export const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "TLSA"] as const
 export type RecordType = (typeof recordTypes)[number]
 
-// The type-specific fields of each record type (v1 §3.1, v2 §3.1).
+// The type-specific fields of each record type (v1 §3.1, v2 §3.1, v4 §3.1).
 export type RecordData =
   | { type: "A" | "AAAA"; address: string }
   | { type: "CNAME" | "PTR"; target: string }
   | { type: "TXT"; text: string }
   | { type: "MX"; preference: number; exchange: string }
   | { type: "SRV"; priority: number; weight: number; port: number; target: string }
+  | { type: "TLSA"; usage: number; selector: number; matching_type: number; data: string }
 
 export type NewRecord = { name: string; ttl?: number; owner?: string } & RecordData
 export type DnsRecord = NewRecord & { id: string; ttl: number }
