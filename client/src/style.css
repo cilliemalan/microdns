@@ -259,3 +259,42 @@ body {
 .badge[data-source="cached"] {
   background: var(--ui-muted);
 }
+
+.cache-table td:nth-child(3),
+.cache-table td:nth-child(5) {
+  font-family: inherit;
+}
+
+.cache-table td:nth-child(4) {
+  font-family: var(--ui-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.cached-records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cache-table .row-actions {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.cache-table .reason {
+  font-size: 0.75rem;
+}
+
+.row-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ui-destructive);
+}
+
+.row-error:empty {
+  display: none;
+}
+
+ui-alert-dialog-description {
+  white-space: pre-line;
+}

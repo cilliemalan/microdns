@@ -7,6 +7,8 @@ export interface Confirmation {
   description: string
   // What an agent's step on the confirming button must have a person approve.
   agentConfirm: string
+  // The confirming button's text; "Yes, delete" when not given.
+  confirmLabel?: string
   // Runs on confirmation; the dialog stays open, showing the error, if it throws.
   run: () => Promise<void>
 }
@@ -37,7 +39,7 @@ export function createConfirmDialog(host: HTMLElement): ConfirmDialog {
       <div class="dialog-actions">
         <ui-alert-dialog-close><button type="button">Cancel</button></ui-alert-dialog-close>
         <ui-alert-dialog-close action value="confirm">
-          <button type="button" data-variant="destructive">${confirmLabel}</button>
+          <button type="button" data-variant="destructive"></button>
         </ui-alert-dialog-close>
       </div>
     </ui-alert-dialog-content>
@@ -46,6 +48,7 @@ export function createConfirmDialog(host: HTMLElement): ConfirmDialog {
   const description = element.querySelector("ui-alert-dialog-description")!
   const message = element.querySelector<HTMLElement>(".dialog-error")!
   const confirm = element.querySelector<HTMLElement>("ui-alert-dialog-close[action]")!
+  const confirmButton = confirm.querySelector("button")!
   let current: Confirmation | undefined
 
   confirm.addEventListener("action", (event) => {
@@ -66,6 +69,7 @@ export function createConfirmDialog(host: HTMLElement): ConfirmDialog {
       title.textContent = confirmation.title
       description.textContent = confirmation.description
       message.textContent = ""
+      confirmButton.textContent = confirmation.confirmLabel ?? confirmLabel
       confirm.setAttribute("data-agent-confirm", confirmation.agentConfirm)
       const { reason } = await element.api.open()
       element.remove()

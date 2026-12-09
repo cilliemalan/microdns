@@ -157,8 +157,23 @@ export async function deleteRecords(filter: { owner: string } | { all: "true" })
   return result.deleted
 }
 
+// Adds several records in one transaction; returns the stored records in order.
+export function addRecords(records: NewRecord[]): Promise<DnsRecord[]> {
+  return request<DnsRecord[]>("/records", "POST", records)
+}
+
 export function getCache(): Promise<CachedAnswer[]> {
   return request<CachedAnswer[]>("/cache")
+}
+
+// Drops the cached answers matching every given filter; with none, all of them.
+export async function deleteCache(filter: { name?: string; type?: string } = {}): Promise<number> {
+  const params = new URLSearchParams(filter as Record<string, string>).toString()
+  const result = await request<{ deleted: number }>(
+    params ? `/cache?${params}` : "/cache",
+    "DELETE",
+  )
+  return result.deleted
 }
 
 export function getQueries(after?: number): Promise<QueryEntry[]> {

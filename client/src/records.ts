@@ -7,6 +7,7 @@ import {
   deleteRecord,
   deleteRecords,
   type DnsRecord,
+  type RecordData,
   getRecords,
   HttpError,
   recordTypes,
@@ -22,7 +23,7 @@ import type { View } from "./views.ts"
 
 export const refreshInterval = 2000
 
-export function formatData(record: DnsRecord): string {
+export function formatData(record: RecordData): string {
   switch (record.type) {
     case "A":
     case "AAAA":
