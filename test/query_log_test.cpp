@@ -93,6 +93,17 @@ TEST(QueryLog, FormatsForwardedSource) {
               "answers=2 source=forwarded");
 }
 
+TEST(QueryLog, FormatsCachedSource) {
+    HandledPacket handled;
+    handled.question = Question{WireName{{"example", "com"}}, 1, class_in};
+    handled.answers = 1;
+    handled.source = QuerySource::cached;
+    EXPECT_EQ(source_name(QuerySource::cached), "cached");
+    EXPECT_EQ(format_query_log("1.2.3.4:5", Transport::tcp, handled),
+              "query client=1.2.3.4:5 proto=tcp name=example.com type=A rcode=NOERROR "
+              "answers=1 source=cached");
+}
+
 TEST(QueryLog, ParsesTypeNames) {
     EXPECT_EQ(qtype_from_name("A"), 1);
     EXPECT_EQ(qtype_from_name("aaaa"), 28);

@@ -68,6 +68,9 @@ struct ForwardClient {
     Query query;
     std::size_t limit = max_message_size;
     std::vector<ResourceRecord> chain; // a local CNAME chain to complete
+    // Where to cache the reply, and the generation it must still match.
+    std::optional<Question> cache_question;
+    std::uint64_t generation = 0;
     Transport transport = Transport::udp;
     std::string client; // formatted, for the log
     // UDP: where the answer goes, and from which local address.
@@ -151,7 +154,8 @@ public:
         : index_(index), zones_(options.zones != nullptr ? *options.zones : no_zones()),
           options_(options), epoll_(epoll), wake_(wake), udp_(udp), tcp_(tcp),
           buffer_(max_message_size), forwarder_(options.upstreams),
-          forwarding_(!options.upstreams.empty()) {}
+          forwarding_(!options.upstreams.empty()),
+          cache_(forwarding_ ? options.cache : nullptr) {}
 
     void run() {
         std::array<epoll_event, 64> events;
@@ -228,7 +232,7 @@ private:
             const auto local = arrival_address(message, client.ss_family);
             try {
                 const std::span packet(buffer_.data(), static_cast<std::size_t>(received));
-                auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, forwarding_);
+                auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, forwarding_, cache_);
                 if (auto* handled = std::get_if<HandledPacket>(&handling)) {
                     send_reply(handled->message, client, length, local);
                     log(client, Transport::udp, *handled);
@@ -237,6 +241,8 @@ private:
                     target.query = std::move(forward->query);
                     target.limit = forward->limit;
                     target.chain = std::move(forward->chain);
+                    target.cache_question = std::move(forward->cache_question);
+                    target.generation = forward->generation;
                     target.transport = Transport::udp;
                     target.client = format_endpoint(client);
                     target.address = client;
@@ -425,7 +431,7 @@ private:
             const std::span query(in.data() + consumed + 2, length);
             consumed += 2 + length;
             try {
-                auto handling = handle_or_forward(index_, zones_, query, Transport::tcp, forwarding_);
+                auto handling = handle_or_forward(index_, zones_, query, Transport::tcp, forwarding_, cache_);
                 if (auto* handled = std::get_if<HandledPacket>(&handling)) {
                     append_frame(connection, handled->message);
                     log(connection.client, Transport::tcp, *handled);
@@ -434,6 +440,8 @@ private:
                     target.query = std::move(forward->query);
                     target.limit = forward->limit;
                     target.chain = std::move(forward->chain);
+                    target.cache_question = std::move(forward->cache_question);
+                    target.generation = forward->generation;
                     target.transport = Transport::tcp;
                     target.client = connection.client;
                     target.connection = connection.fd.get();
@@ -759,7 +767,9 @@ private:
         }
     }
 
-    // The forwarder is done with a query: answer its client.
+    // The forwarder is done with a query: cache the reply where v3 spec §3.1
+    // allows, then answer the client. The forwarder has already retried a
+    // truncated reply over TCP, so this is the final one.
     void finish_forward(const Forwarder::Finish& finish) {
         const auto it = forwards_.find(finish.id);
         if (it == forwards_.end()) {
@@ -771,6 +781,10 @@ private:
         std::optional<std::span<const std::uint8_t>> reply;
         if (finish.reply) {
             reply = std::span<const std::uint8_t>(*finish.reply);
+        }
+        // Stored first, so the client's next query already finds it.
+        if (cache_ != nullptr && client.cache_question && reply) {
+            cache_->store(*client.cache_question, *reply, client.generation);
         }
         deliver(client, forwarded_response(client.query, client.limit, reply, client.chain));
     }
@@ -832,6 +846,7 @@ private:
     std::unordered_map<int, Connection> connections_;
     Forwarder forwarder_;
     bool forwarding_;
+    Cache* cache_; // null without a cache or without upstreams
     std::unordered_map<Forwarder::Id, ForwardClient> forwards_;
     std::unordered_map<int, UpstreamSocket> upstream_sockets_; // by fd
     int busy_connection_ = -1; // the connection whose frames are being answered

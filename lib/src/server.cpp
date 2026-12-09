@@ -21,6 +21,10 @@ std::expected<std::unique_ptr<Server>, std::string> Server::start(const Config& 
     DnsServer::Options dns_options{.bind_address = config.bind_address, .port = config.dns_port};
     dns_options.zones = &server->store_->zones();
     dns_options.upstreams = config.upstreams;
+    if (config.cache_size > 0) {
+        server->cache_ = std::make_unique<Cache>(config.cache_size, config.cache_max_ttl);
+        dns_options.cache = server->cache_.get();
+    }
     if (config.log_queries) {
         server->log_ = std::make_unique<LogQueue>(LogQueue::default_capacity, write_log_line);
         dns_options.log = [log = server->log_.get()](std::string_view line) {

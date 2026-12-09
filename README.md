@@ -215,8 +215,9 @@ An entry looks like:
  "answers": 2, "source": "local"}
 ```
 
-`source` is `forwarded` when the answer came from an upstream, including a local
-CNAME chain completed by one. The stdout log line carries the same `source=`
+`source` is `forwarded` when the answer came from an upstream, and `cached`
+when it came from the answer cache, in both cases including a local CNAME chain
+completed that way. The stdout log line carries the same `source=`
 field. This log is independent of `MICRODNS_LOG_QUERIES`.
 
 ## Forwarding

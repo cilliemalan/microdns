@@ -112,6 +112,19 @@ public:
     bool store(const Question& question, std::span<const std::uint8_t> reply);
     bool store(const Question& question, const UpstreamReply& reply);
 
+    // Like store(), but only while generation() still equals `generation`,
+    // checked under the lock as the reply is stored (v3 spec §3.6). The DNS
+    // thread reads the generation before it runs the answer logic, so a
+    // record or zone change during a forward keeps that reply out.
+    bool store(const Question& question, std::span<const std::uint8_t> reply, std::uint64_t generation);
+
+    // The generation counter (v3 spec §3.6).
+    std::uint64_t generation() const;
+
+    // Increments the generation; part of every purge of shadowed answers
+    // (v3 spec §3.3), even one that drops nothing.
+    void advance_generation();
+
     // The unexpired answer for `question`, ready to serve; counts as a use.
     std::optional<CacheHit> lookup(const Question& question);
 
@@ -138,6 +151,8 @@ private:
     using Lru = std::list<Entry>; // most recently used first
 
     Time now() const;
+    bool store_if(const Question& question, const UpstreamReply& reply,
+                  std::optional<std::uint64_t> generation);
 
     const std::size_t capacity_;
     const std::uint32_t max_ttl_;
@@ -145,6 +160,7 @@ private:
     mutable std::mutex mutex_;
     Lru lru_;                                  // guarded by mutex_
     std::map<CacheKey, Lru::iterator> index_;  // guarded by mutex_
+    std::uint64_t generation_ = 0;             // guarded by mutex_
 };
 
 // The response to `query` from a cached answer (v3 spec §3.2): the client's

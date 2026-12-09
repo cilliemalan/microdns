@@ -133,6 +133,26 @@ bool Cache::store(const Question& question, std::span<const std::uint8_t> reply)
 }
 
 bool Cache::store(const Question& question, const UpstreamReply& reply) {
+    return store_if(question, reply, std::nullopt);
+}
+
+bool Cache::store(const Question& question, std::span<const std::uint8_t> reply, std::uint64_t generation) {
+    const auto decoded = decode_reply(reply);
+    return decoded && store_if(question, *decoded, generation);
+}
+
+std::uint64_t Cache::generation() const {
+    std::lock_guard lock(mutex_);
+    return generation_;
+}
+
+void Cache::advance_generation() {
+    std::lock_guard lock(mutex_);
+    ++generation_;
+}
+
+bool Cache::store_if(const Question& question, const UpstreamReply& reply,
+                     std::optional<std::uint64_t> generation) {
     if (capacity_ == 0) {
         return false;
     }
@@ -143,6 +163,9 @@ bool Cache::store(const Question& question, const UpstreamReply& reply) {
     Entry entry{CacheKey::of(question), reply.rcode, reply.answers, reply.authority, lifetime, now()};
 
     std::lock_guard lock(mutex_);
+    if (generation && *generation != generation_) {
+        return false;
+    }
     if (auto found = index_.find(entry.key); found != index_.end()) {
         lru_.erase(found->second);
         index_.erase(found);

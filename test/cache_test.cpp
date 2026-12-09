@@ -246,6 +246,25 @@ TEST(Cache, StoresFromWireBytes) {
     EXPECT_FALSE(cache.store(question, Bytes{1, 2, 3}));
 }
 
+TEST(Cache, StoresOnlyWhileTheGenerationIsUnchanged) {
+    FakeClock clock;
+    Cache cache(10, 300, clock.clock());
+    const Question question{www, A};
+    const Bytes bytes = wire(question, reply(Rcode::noerror, {a_record(www, 60)}));
+
+    const std::uint64_t before = cache.generation();
+    cache.advance_generation();
+    EXPECT_EQ(cache.generation(), before + 1);
+    // A reply to a query that started before the change stays out.
+    EXPECT_FALSE(cache.store(question, bytes, before));
+    EXPECT_EQ(cache.lookup(question), std::nullopt);
+
+    EXPECT_TRUE(cache.store(question, bytes, cache.generation()));
+    EXPECT_TRUE(cache.lookup(question).has_value());
+    // Not cacheable is still not cached with a matching generation.
+    EXPECT_FALSE(cache.store(question, wire(question, reply(Rcode::servfail, {})), cache.generation()));
+}
+
 TEST(Cache, KeepsTheExtendedRcodeOutOfTheCache) {
     FakeClock clock;
     Cache cache(10, 300, clock.clock());

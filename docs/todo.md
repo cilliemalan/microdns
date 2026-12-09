@@ -21,13 +21,13 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 3: Cache on the DNS thread (§3.2, §3.5, §3.6)
 
-- [ ] Look up before forwarding; store eligible upstream replies after the TCP retry.
-- [ ] DO, CD and ANY queries bypass the cache.
-- [ ] CNAME completion uses the cache for the target.
-- [ ] Query log and stdout `source=cached`.
-- [ ] Lock shared with the HTTP thread, held only to copy or change entries.
-- [ ] Generation counter (§3.6): read before the answer logic; a reply is stored only if it is unchanged.
-- [ ] Integration tests with an in-process upstream: a repeat query does not reach the upstream; expiry; DO, CD and ANY bypass; `cached` in the query log.
+- [x] Look up before forwarding; store eligible upstream replies after the TCP retry.
+- [x] DO, CD and ANY queries bypass the cache.
+- [x] CNAME completion uses the cache for the target.
+- [x] Query log and stdout `source=cached`.
+- [x] Lock shared with the HTTP thread, held only to copy or change entries.
+- [x] Generation counter (§3.6): read before the answer logic; a reply is stored only if it is unchanged.
+- [x] Integration tests with an in-process upstream: a repeat query does not reach the upstream; expiry; DO, CD and ANY bypass; `cached` in the query log.
 
 ## Phase 4: Shadowed answers (§3.3)
 

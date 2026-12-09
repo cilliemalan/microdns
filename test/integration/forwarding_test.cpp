@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "dns_client.hpp"
+#include "microdns/cache.hpp"
 #include "microdns/dns_server.hpp"
 #include "microdns/query_log_buffer.hpp"
 #include "microdns/record.hpp"
@@ -102,7 +104,9 @@ protected:
             add(upstream_index_, next_id_, "big.example", "198.51.100." + std::to_string(i));
         }
         add(index_, next_id_, "api.test", "192.0.2.1");
-        auto upstream = DnsServer::start(upstream_index_, {.bind_address = "127.0.0.1", .port = 0});
+        auto upstream = DnsServer::start(upstream_index_, {.bind_address = "127.0.0.1",
+                                                           .port = 0,
+                                                           .query_log = &upstream_log_});
         EXPECT_TRUE(upstream.has_value()) << upstream.error();
         upstream_ = std::move(*upstream);
     }
@@ -137,6 +141,7 @@ protected:
     RecordIndex index_;
     ZoneSet zones_;
     int next_id_ = 0;
+    QueryLogBuffer upstream_log_{256}; // every query the upstream answered
     std::unique_ptr<DnsServer> upstream_;
     std::unique_ptr<DnsServer> server_;
 };
@@ -377,4 +382,168 @@ TEST_F(ForwardingTest, ACnameChainIsServfailWhenTheUpstreamIsDown) {
     ASSERT_EQ(result->answers.size(), 1u);
     EXPECT_EQ(result->answers[0].name, "alias.test");
     EXPECT_EQ(result->answers[0].type, CNAME);
+}
+
+// --- The answer cache (v3 spec §3) ---
+
+namespace {
+
+constexpr std::uint16_t ANY = 255;
+
+// A cache on the real clock shifted by a number of seconds the test moves
+// forward; the DNS thread reads it while the test thread changes it.
+class ShiftedClock {
+public:
+    Cache::Clock clock() {
+        return [this] {
+            const auto shift = std::chrono::seconds(seconds_.load());
+            return Cache::Time{std::chrono::steady_clock::now() + shift, std::chrono::system_clock::now() + shift};
+        };
+    }
+    void advance(std::chrono::seconds by) { seconds_ += by.count(); }
+
+private:
+    std::atomic<std::int64_t> seconds_{0};
+};
+
+class CachingTest : public ForwardingTest {
+protected:
+    void start_cached(DnsServer::Options options = {}) {
+        options.cache = &cache_;
+        start({upstream()}, std::move(options));
+    }
+
+    // Queries the upstream answered for `name`. Waits briefly for the count
+    // to reach `expected`, since the upstream logs just after it replies.
+    std::size_t upstream_queries(const std::string& name, std::size_t expected) const {
+        const auto deadline = std::chrono::steady_clock::now() + 200ms;
+        QueryLogFilter filter;
+        filter.name = name;
+        for (;;) {
+            const std::size_t count = upstream_log_.list(filter).size();
+            if (count >= expected || std::chrono::steady_clock::now() >= deadline) {
+                return count;
+            }
+            std::this_thread::sleep_for(5ms);
+        }
+    }
+
+    ShiftedClock clock_;
+    Cache cache_{100, 300, clock_.clock()};
+};
+
+} // namespace
+
+TEST_F(CachingTest, ARepeatQueryDoesNotReachTheUpstream) {
+    QueryLogBuffer log(16);
+    start_cached({.query_log = &log});
+
+    const auto first = udp("www.example", A, {.id = 1});
+    ASSERT_TRUE(first);
+    clock_.advance(10s);
+    const auto second = udp("WWW.example", A, {.id = 2, .rd = false, .edns_payload = 1232});
+    ASSERT_TRUE(second);
+    EXPECT_EQ(upstream_queries("www.example", 2), 1u);
+
+    EXPECT_EQ(second->header.id, 2);
+    EXPECT_FALSE(second->header.rd);
+    EXPECT_TRUE(second->header.ra);
+    EXPECT_FALSE(second->header.aa);
+    EXPECT_EQ(second->header.rcode, 0);
+    ASSERT_EQ(second->answers.size(), 1u);
+    EXPECT_EQ(second->answers[0].rdata, (Bytes{203, 0, 113, 1}));
+    // 60 from the upstream, 10 s later; 49 when the clamp to `remaining`
+    // sees the few milliseconds past those 10 s.
+    EXPECT_GE(second->answers[0].ttl, 49u);
+    EXPECT_LE(second->answers[0].ttl, 50u);
+
+    // Also over TCP.
+    TcpDnsClient client(port());
+    ASSERT_TRUE(client.connected());
+    const auto over_tcp = client.exchange(make_query("www.example", A, {.id = 3}));
+    ASSERT_TRUE(over_tcp);
+    EXPECT_EQ(decode_result(*over_tcp)->answers.size(), 1u);
+    EXPECT_EQ(upstream_queries("www.example", 2), 1u);
+
+    const auto entries = log.list();
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_EQ(entries[0].source, QuerySource::forwarded);
+    EXPECT_EQ(entries[1].source, QuerySource::cached);
+    EXPECT_EQ(entries[1].answers, 1u);
+    EXPECT_EQ(entries[2].source, QuerySource::cached);
+    EXPECT_EQ(entries[2].transport, Transport::tcp);
+}
+
+TEST_F(CachingTest, ACachedAnswerExpires) {
+    start_cached();
+    ASSERT_TRUE(udp("www.example"));
+    clock_.advance(59s);
+    ASSERT_TRUE(udp("www.example"));
+    EXPECT_EQ(upstream_queries("www.example", 2), 1u);
+    clock_.advance(1s);
+    ASSERT_TRUE(udp("www.example"));
+    EXPECT_EQ(upstream_queries("www.example", 2), 2u);
+}
+
+TEST_F(CachingTest, DoCdAndAnyQueriesBypassTheCache) {
+    QueryLogBuffer log(16);
+    start_cached({.query_log = &log});
+    const std::vector<std::pair<std::uint16_t, test::QueryOptions>> queries = {
+        {A, {.edns_payload = 1232, .dnssec_ok = true}},
+        {A, {.cd = true}},
+        {ANY, {}},
+    };
+    std::size_t expected = 0;
+    for (const auto& [type, options] : queries) {
+        ASSERT_TRUE(udp("www.example", type, options));
+        ASSERT_TRUE(udp("www.example", type, options));
+        expected += 2;
+        EXPECT_EQ(upstream_queries("www.example", expected), expected);
+    }
+    for (const auto& entry : log.list()) {
+        EXPECT_EQ(entry.source, QuerySource::forwarded);
+    }
+    // Their replies were not cached either: a plain query is forwarded.
+    ASSERT_TRUE(udp("www.example"));
+    EXPECT_EQ(upstream_queries("www.example", expected + 1), expected + 1);
+    EXPECT_EQ(cache_.size(), 1u);
+}
+
+TEST_F(CachingTest, ACnameChainIsCompletedFromTheCache) {
+    add_cname(index_, next_id_, "alias.test", "www.example");
+    QueryLogBuffer log(16);
+    start_cached({.query_log = &log});
+    ASSERT_TRUE(udp("www.example"));
+    const auto result = udp("alias.test");
+    ASSERT_TRUE(result);
+    EXPECT_EQ(upstream_queries("www.example", 2), 1u);
+    ASSERT_EQ(result->answers.size(), 2u);
+    EXPECT_EQ(result->answers[0].type, CNAME);
+    EXPECT_EQ(result->answers[1].rdata, (Bytes{203, 0, 113, 1}));
+    EXPECT_FALSE(result->header.aa);
+    const auto entries = log.list();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[1].source, QuerySource::cached);
+    EXPECT_EQ(entries[1].answers, 2u);
+}
+
+TEST_F(CachingTest, AReplyAfterAGenerationChangeIsNotCached) {
+    Blackhole blackhole;
+    // The first upstream never answers, so the forward is still in flight
+    // when the generation changes.
+    start({Upstream{"127.0.0.1", blackhole.port()}, upstream()}, {.cache = &cache_});
+    auto pending = std::async(std::launch::async, [this] { return udp("www.example", A, {}, 5s); });
+    std::this_thread::sleep_for(300ms);
+    cache_.advance_generation();
+    const auto result = pending.get();
+    ASSERT_TRUE(result); // the client still gets its answer
+    EXPECT_EQ(result->answers.size(), 1u);
+    EXPECT_EQ(cache_.size(), 0u);
+}
+
+TEST_F(CachingTest, WithoutAnUpstreamTheCacheIsUnused) {
+    start({}, {.cache = &cache_});
+    const auto result = udp("api.test");
+    ASSERT_TRUE(result);
+    EXPECT_EQ(cache_.size(), 0u);
 }

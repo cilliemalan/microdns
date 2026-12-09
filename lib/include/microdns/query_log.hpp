@@ -23,7 +23,7 @@ std::string qtype_name(std::uint16_t type);
 // nullopt for any other text.
 std::optional<std::uint16_t> qtype_from_name(std::string_view name);
 
-// "local" or "forwarded".
+// "local", "forwarded" or "cached".
 std::string_view source_name(QuerySource source);
 
 // "address:port" for IPv4 and "[address]:port" for IPv6. IPv4-mapped IPv6

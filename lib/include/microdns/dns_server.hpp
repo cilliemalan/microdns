@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "microdns/cache.hpp"
 #include "microdns/config.hpp"
 #include "microdns/dns_socket.hpp"
 #include "microdns/query_log_buffer.hpp"
@@ -61,6 +62,9 @@ public:
         std::vector<Upstream> upstreams{};
         // Forwarded queries in flight at once; beyond it clients get SERVFAIL.
         std::size_t max_forwarded_queries = 1024;
+        // The answer cache (v3 spec §3); null disables it. Only used with
+        // upstreams. Shared with the HTTP thread; must outlive the server.
+        Cache* cache = nullptr;
     };
 
     // Binds the sockets and starts serving `index` on a new thread. `index`

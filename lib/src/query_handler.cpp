@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "microdns/answer.hpp"
+#include "microdns/cache.hpp"
 #include "microdns/dns_question.hpp"
 
 namespace microdns {
@@ -120,7 +121,28 @@ HandledPacket completed_chain(const Query& query, std::size_t limit,
     return handled;
 }
 
+// The response to `query` from a cached answer to the forwarded question,
+// after the local CNAME `chain` when there is one (v3 spec §3.2).
+HandledPacket served_from_cache(const Query& query, std::size_t limit, const CacheHit& hit,
+                                const std::vector<ResourceRecord>& chain) {
+    Response response = cached_response(query, hit);
+    if (!chain.empty()) {
+        response.answers.insert(response.answers.begin(), chain.begin(), chain.end());
+    }
+    HandledPacket handled;
+    handled.message = encode_response(response, limit);
+    handled.question = query.question;
+    handled.rcode = response.rcode;
+    handled.answers = answer_count(handled.message);
+    handled.source = QuerySource::cached;
+    return handled;
+}
+
 } // namespace
+
+bool may_use_cache(const Query& query) {
+    return !query.header.cd && !(query.edns && query.edns->dnssec_ok) && query.question.type != qtype_any;
+}
 
 std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet& zones,
                                 const ParsedQuery& query) {
@@ -133,7 +155,10 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet&
 
 Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
                            std::span<const std::uint8_t> packet, Transport transport,
-                           bool forwarding) {
+                           bool forwarding, Cache* cache) {
+    // Read before the answer logic, so a change during it or during the
+    // forward keeps the reply out of the cache (v3 spec §3.6).
+    const std::uint64_t generation = cache != nullptr ? cache->generation() : 0;
     const ParsedQuery parsed = parse_query(packet);
     std::variant<Dropped, Response, Forward> result;
     {
@@ -146,12 +171,23 @@ Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
     }
     if (auto* forward = std::get_if<Forward>(&result)) {
         const Query& query = std::get<Query>(parsed);
+        const Question asked = forward->target
+                                   ? Question{std::move(*forward->target), query.question.type, query.question.qclass}
+                                   : query.question;
+        if (cache != nullptr && may_use_cache(query)) {
+            if (auto hit = cache->lookup(asked)) {
+                return served_from_cache(query, limit, *hit, forward->chain);
+            }
+        }
         ForwardQuery forwarded{query, limit, {}, std::move(forward->chain)};
         if (forward->target) {
-            const Question target{std::move(*forward->target), query.question.type, query.question.qclass};
-            forwarded.message = encode_query(query.header.id, target, query.header.rd, query.edns.has_value());
+            forwarded.message = encode_query(query.header.id, asked, query.header.rd, query.edns.has_value());
         } else {
             forwarded.message.assign(packet.begin(), packet.end());
+        }
+        if (cache != nullptr && may_use_cache(query)) {
+            forwarded.cache_question = asked;
+            forwarded.generation = generation;
         }
         return forwarded;
     }

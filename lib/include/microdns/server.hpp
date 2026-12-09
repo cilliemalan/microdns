@@ -56,6 +56,8 @@ private:
     Config config_;
     // Declared before the servers that use them, so they are destroyed last.
     std::unique_ptr<RecordStore> store_;
+    // The answer cache; null when MICRODNS_CACHE_SIZE is 0.
+    std::unique_ptr<Cache> cache_;
     // Query log API buffer; null when MICRODNS_QUERY_LOG_SIZE is 0.
     std::unique_ptr<QueryLogBuffer> queries_;
     std::unique_ptr<Api> api_;

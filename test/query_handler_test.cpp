@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "microdns/cache.hpp"
 #include "microdns/dns_opt.hpp"
 #include "microdns/dns_question.hpp"
 #include "microdns/query_handler.hpp"
@@ -30,6 +31,8 @@ struct QueryOptions {
     std::uint16_t qclass = class_in;
     std::optional<std::uint16_t> edns_payload = std::nullopt; // adds an OPT record
     std::uint8_t edns_version = 0;
+    bool dnssec_ok = false; // the DO bit; needs edns_payload
+    bool cd = false;
 };
 
 Bytes make_query(const WireName& name, std::uint16_t type, const QueryOptions& options = {}) {
@@ -39,6 +42,7 @@ Bytes make_query(const WireName& name, std::uint16_t type, const QueryOptions& o
     header.id = options.id;
     header.opcode = options.opcode;
     header.rd = options.rd;
+    header.cd = options.cd;
     header.qdcount = 1;
     header.arcount = options.edns_payload ? 1 : 0;
     encode_header(writer, header);
@@ -47,7 +51,7 @@ Bytes make_query(const WireName& name, std::uint16_t type, const QueryOptions& o
         writer.u8(0);
         writer.u16(type_opt);
         writer.u16(*options.edns_payload);
-        writer.u32(std::uint32_t{options.edns_version} << 16);
+        writer.u32((std::uint32_t{options.edns_version} << 16) | (options.dnssec_ok ? 0x8000u : 0u));
         writer.u16(0);
     }
     return writer.take();
@@ -518,4 +522,150 @@ TEST(ForwardedResponseTest, AChainOverTheClientsLimitIsTruncated) {
     EXPECT_EQ(header.ancount, 0);
     EXPECT_EQ(handled.answers, 0u);
     EXPECT_EQ(handled.rcode, Rcode::noerror);
+}
+
+// --- The answer cache (v3 spec §3.2) ---
+
+namespace {
+
+// An upstream reply to `question` with one A record of `ttl`.
+Bytes a_reply(const Question& question, std::uint32_t ttl, Rcode rcode = Rcode::noerror) {
+    Response response;
+    response.id = 7;
+    response.aa = true;
+    response.ra = true;
+    response.rcode = rcode;
+    response.question = question;
+    if (rcode == Rcode::noerror) {
+        response.answers.push_back(ResourceRecord{question.name, ttl, OpaqueData{A, class_in, {203, 0, 113, 1}}});
+    }
+    return encode_response(response);
+}
+
+const WireName nope_example{{"nope", "example"}};
+
+} // namespace
+
+TEST_F(QueryHandlerTest, ServesACachedAnswerInsteadOfForwarding) {
+    Cache cache(10, 300);
+    const Question question{nope_example, A, class_in};
+    ASSERT_TRUE(cache.store(question, a_reply(question, 120)));
+
+    const auto packet = make_query(WireName{{"NOPE", "example"}}, A, {.id = 0x4242, .rd = false, .edns_payload = 1232});
+    const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, true, &cache);
+    const auto* handled = std::get_if<HandledPacket>(&handling);
+    ASSERT_TRUE(handled);
+    EXPECT_EQ(handled->source, QuerySource::cached);
+    EXPECT_EQ(handled->rcode, Rcode::noerror);
+    EXPECT_EQ(handled->answers, 1u);
+    EXPECT_EQ(handled->question, (Question{WireName{{"NOPE", "example"}}, A, class_in}));
+
+    const Header header = header_of(handled->message);
+    EXPECT_EQ(header.id, 0x4242);
+    EXPECT_TRUE(header.qr);
+    EXPECT_FALSE(header.rd);
+    EXPECT_TRUE(header.ra);
+    EXPECT_FALSE(header.aa);
+    EXPECT_FALSE(header.ad);
+    EXPECT_FALSE(header.cd);
+    EXPECT_EQ(header.arcount, 1); // the OPT record
+    const auto parsed_response = decode_answers(handled->message);
+    ASSERT_TRUE(parsed_response.has_value());
+    ASSERT_EQ(parsed_response->records.size(), 1u);
+    EXPECT_LE(parsed_response->records[0].ttl, 120u);
+}
+
+TEST_F(QueryHandlerTest, ACacheMissCarriesTheQuestionAndTheGeneration) {
+    Cache cache(10, 300);
+    cache.advance_generation();
+    cache.advance_generation();
+    const auto packet = make_query(nope_example, A);
+    const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, true, &cache);
+    const auto* forward = std::get_if<ForwardQuery>(&handling);
+    ASSERT_TRUE(forward);
+    EXPECT_EQ(forward->cache_question, (Question{nope_example, A, class_in}));
+    EXPECT_EQ(forward->generation, cache.generation());
+    EXPECT_EQ(forward->message, packet);
+
+    // Without a cache there is nothing to store under.
+    const auto uncached = handle_or_forward(index_, zones_, packet, Transport::udp, true);
+    ASSERT_TRUE(std::holds_alternative<ForwardQuery>(uncached));
+    EXPECT_FALSE(std::get<ForwardQuery>(uncached).cache_question.has_value());
+}
+
+TEST_F(QueryHandlerTest, DoCdAndAnyQueriesBypassTheCache) {
+    Cache cache(10, 300);
+    for (std::uint16_t type : {A, qtype_any}) {
+        const Question question{nope_example, type, class_in};
+        ASSERT_TRUE(cache.store(question, a_reply(Question{nope_example, A, class_in}, 120))) << type;
+    }
+    const std::vector<Bytes> packets = {
+        make_query(nope_example, A, {.edns_payload = 1232, .dnssec_ok = true}),
+        make_query(nope_example, A, {.cd = true}),
+        make_query(nope_example, qtype_any),
+    };
+    for (const Bytes& packet : packets) {
+        const auto handling = handle_or_forward(index_, zones_, packet, Transport::udp, true, &cache);
+        const auto* forward = std::get_if<ForwardQuery>(&handling);
+        ASSERT_TRUE(forward);
+        EXPECT_FALSE(forward->cache_question.has_value());
+    }
+    EXPECT_TRUE(may_use_cache(parsed(make_query(nope_example, A, {.edns_payload = 1232}))));
+}
+
+TEST_F(QueryHandlerTest, LocalAnswersIgnoreTheCache) {
+    Cache cache(10, 300);
+    const Question question{api_test, A, class_in};
+    ASSERT_TRUE(cache.store(question, a_reply(question, 120)));
+    const auto handling = handle_or_forward(index_, zones_, make_query(api_test, A), Transport::udp, true, &cache);
+    ASSERT_TRUE(std::holds_alternative<HandledPacket>(handling));
+    EXPECT_EQ(std::get<HandledPacket>(handling).source, QuerySource::local);
+}
+
+TEST_F(QueryHandlerTest, ACnameChainIsCompletedFromTheCache) {
+    add("alias.test", CnameData{ok(DomainName::parse("www.example"))});
+    Cache cache(10, 300);
+    const auto packet = make_query(alias_test, A);
+
+    // A miss forwards the target and caches under the target's question.
+    const auto miss = handle_or_forward(index_, zones_, packet, Transport::udp, true, &cache);
+    ASSERT_TRUE(std::holds_alternative<ForwardQuery>(miss));
+    const Question target{www_example, A, class_in};
+    EXPECT_EQ(std::get<ForwardQuery>(miss).cache_question, target);
+
+    ASSERT_TRUE(cache.store(target, a_reply(target, 120)));
+    const auto hit = handle_or_forward(index_, zones_, packet, Transport::udp, true, &cache);
+    const auto* handled = std::get_if<HandledPacket>(&hit);
+    ASSERT_TRUE(handled);
+    EXPECT_EQ(handled->source, QuerySource::cached);
+    EXPECT_EQ(handled->answers, 2u);
+    const auto records = answers_of(handled->message);
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_EQ(records[0].name, alias_test);
+    EXPECT_EQ(records[1].name, www_example);
+    EXPECT_FALSE(header_of(handled->message).aa);
+}
+
+TEST_F(QueryHandlerTest, ACnameChainTakesTheCachedRcode) {
+    add("alias.test", CnameData{ok(DomainName::parse("www.example"))});
+    Cache cache(10, 300);
+    const Question target{www_example, A, class_in};
+    Response negative;
+    negative.rcode = Rcode::nxdomain;
+    negative.question = target;
+    ByteWriter soa;
+    encode_uncompressed(soa, WireName{{"ns", "example"}});
+    encode_uncompressed(soa, WireName{{"hostmaster", "example"}});
+    for (std::uint32_t field : {1u, 3600u, 600u, 86400u, 60u}) {
+        soa.u32(field);
+    }
+    negative.authority.push_back(ResourceRecord{WireName{{"example"}}, 60, OpaqueData{type_soa, class_in, soa.take()}});
+    ASSERT_TRUE(cache.store(target, encode_response(negative)));
+
+    const auto hit = handle_or_forward(index_, zones_, make_query(alias_test, A), Transport::udp, true, &cache);
+    const auto* handled = std::get_if<HandledPacket>(&hit);
+    ASSERT_TRUE(handled);
+    EXPECT_EQ(handled->rcode, Rcode::nxdomain);
+    EXPECT_EQ(handled->answers, 1u);
+    EXPECT_EQ(header_of(handled->message).nscount, 1);
 }

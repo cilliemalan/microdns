@@ -67,6 +67,7 @@ Bytes make_query(const std::string& name, std::uint16_t type, const QueryOptions
     header.id = options.id;
     header.opcode = options.opcode;
     header.rd = options.rd;
+    header.cd = options.cd;
     header.qdcount = 1;
     header.arcount = options.edns_payload ? 1 : 0;
     encode_header(writer, header);
@@ -75,7 +76,7 @@ Bytes make_query(const std::string& name, std::uint16_t type, const QueryOptions
         writer.u8(0);
         writer.u16(type_opt);
         writer.u16(*options.edns_payload);
-        writer.u32(0);
+        writer.u32(options.dnssec_ok ? 0x8000u : 0u);
         writer.u16(0);
     }
     return writer.take();

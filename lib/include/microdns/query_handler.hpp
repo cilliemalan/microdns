@@ -13,6 +13,8 @@
 
 namespace microdns {
 
+class Cache;
+
 // Builds the response to a parsed packet (spec §4.2), or nullopt when the
 // packet is dropped:
 //
@@ -30,9 +32,10 @@ std::optional<Response> respond(const RecordIndex::Reader& index, const ZoneSet&
 
 enum class Transport { udp, tcp };
 
-// Where an answer came from (spec §7): the local records, or an upstream
-// resolver (including a local CNAME chain completed upstream).
-enum class QuerySource { local, forwarded };
+// Where an answer came from (spec §7, v3 spec §3.5): the local records, an
+// upstream resolver, or a cached answer (each including a local CNAME chain
+// completed that way).
+enum class QuerySource { local, forwarded, cached };
 
 // An encoded response plus what the query log needs to describe it (§4.5).
 struct HandledPacket {
@@ -56,7 +59,16 @@ struct ForwardQuery {
     std::size_t limit; // the client's response size limit
     std::vector<std::uint8_t> message;  // what to send upstream (the client's ID)
     std::vector<ResourceRecord> chain;  // the local CNAME chain; empty for a plain forward
+    // The question sent upstream, under which the reply is cached; absent
+    // when there is no cache or the query bypasses it (v3 spec §3.2).
+    std::optional<Question> cache_question{};
+    // The cache's generation before the answer logic ran (v3 spec §3.6).
+    std::uint64_t generation = 0;
 };
+
+// Whether a query may be answered from, and its reply stored in, the cache
+// (v3 spec §3.2): not with DO or CD set, and not for type ANY.
+bool may_use_cache(const Query& query);
 
 // The packet is dropped (no response).
 struct Dropped {};
@@ -68,9 +80,17 @@ using Handling = std::variant<Dropped, HandledPacket, ForwardQuery>;
 // every response carries RA=1, and a query that decide_question forwards is
 // returned as a ForwardQuery instead of being answered, including a local
 // CNAME chain whose target is forwarded.
+//
+// With a `cache` (v3 spec §3.2), a query to be forwarded that may use the
+// cache is answered from a cached answer for the forwarded question when one
+// exists (logged as `cached`): the cached_response for a plain forward, or
+// the local chain followed by the cached records with the cached RCODE.
+// Otherwise its ForwardQuery carries the cache_question and the generation
+// read before the answer logic, for storing the reply. The cache's lock is
+// never taken while the index's is held.
 Handling handle_or_forward(const RecordIndex& index, const ZoneSet& zones,
                            std::span<const std::uint8_t> packet, Transport transport,
-                           bool forwarding);
+                           bool forwarding, Cache* cache = nullptr);
 
 // The client's response to a forwarded query (v2 spec §6), logged as
 // `forwarded`. With an upstream `reply` (already carrying the client's ID) it

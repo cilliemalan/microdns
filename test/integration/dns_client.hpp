@@ -20,6 +20,8 @@ struct QueryOptions {
     bool rd = true;
     std::uint16_t qclass = 1;
     std::optional<std::uint16_t> edns_payload{}; // adds an OPT record
+    bool dnssec_ok = false;                       // the DO bit; needs edns_payload
+    bool cd = false;
 };
 
 // Builds a query packet for `name` (dotted text) and `type`.

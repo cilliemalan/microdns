@@ -68,7 +68,15 @@ std::optional<std::uint16_t> qtype_from_name(std::string_view name) {
 }
 
 std::string_view source_name(QuerySource source) {
-    return source == QuerySource::forwarded ? "forwarded" : "local";
+    switch (source) {
+    case QuerySource::forwarded:
+        return "forwarded";
+    case QuerySource::cached:
+        return "cached";
+    case QuerySource::local:
+        break;
+    }
+    return "local";
 }
 
 std::string format_endpoint(const sockaddr_storage& address) {
