@@ -80,8 +80,8 @@ protected:
         return ResourceRecord{wire(name), ttl, std::move(data)};
     }
 
-    Decision decide(std::string_view name, std::uint16_t type) {
-        return decide_question(index_.read(), zones_, wire(name), type, true);
+    Decision decide(std::string_view name, std::uint16_t type, bool forwarding = true) {
+        return decide_question(index_.read(), zones_, wire(name), type, forwarding);
     }
 
     static Decision forward(std::string_view name) { return Decision{Decision::Kind::forward, {}, wire(name)}; }
@@ -489,9 +489,32 @@ TEST_F(AnswerTest, LocalNamesAreNotForwarded) {
     add("*.wild.test", a("192.0.2.3"));
     EXPECT_EQ(decide("api.test", A), local({Rcode::noerror, {rr("api.test", 300, a("192.0.2.1"))}, {}}));
     EXPECT_EQ(decide("api.test", AAAA), local({Rcode::noerror, {}, {}})); // NODATA
-    EXPECT_EQ(decide("b.test", A), local({Rcode::noerror, {}, {}}));      // empty non-terminal
     EXPECT_EQ(decide("x.wild.test", A), local({Rcode::noerror, {rr("x.wild.test", 300, a("192.0.2.3"))}, {}}));
-    EXPECT_EQ(decide("", 2), local({Rcode::noerror, {}, {}})); // the root, above stored names
+}
+
+TEST_F(AnswerTest, EmptyNonTerminalsOutsideEveryZoneAreForwarded) {
+    add("a.b.test", a("192.0.2.2"));
+    add("www.example.com", a("192.0.2.4"));
+    add("alias.test", cname("b.test"));
+    EXPECT_EQ(decide("b.test", A), forward("b.test"));
+    EXPECT_EQ(decide("test", 43), forward("test"));          // DS
+    EXPECT_EQ(decide("com", 43), forward("com"));            // DS
+    EXPECT_EQ(decide("example.com", A), forward("example.com"));
+    EXPECT_EQ(decide("", 48), forward(""));                  // the root's DNSKEY
+    EXPECT_EQ(decide("", 2), forward(""));                   // and NS
+    const Decision chain = decide("alias.test", A);
+    EXPECT_EQ(chain.kind, Decision::Kind::forward_target);
+    EXPECT_EQ(chain.target, wire("b.test"));
+    // Without an upstream they stay NODATA, as in v1.
+    EXPECT_EQ(decide("b.test", A, false), local({Rcode::noerror, {}, {}}));
+    EXPECT_EQ(decide("", 48, false), local({Rcode::noerror, {}, {}}));
+}
+
+TEST_F(AnswerTest, EmptyNonTerminalsInsideAZoneStayLocal) {
+    zone("dev.test");
+    add("a.b.dev.test", a("192.0.2.2"));
+    EXPECT_EQ(decide("b.dev.test", A), local({Rcode::noerror, {}, {soa("dev.test")}}));
+    EXPECT_EQ(decide("test", 43), forward("test")); // above the zone
 }
 
 TEST_F(AnswerTest, NamesInsideAZoneAreNotForwarded) {

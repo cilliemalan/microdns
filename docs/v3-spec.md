@@ -59,7 +59,7 @@ Local records and zones are checked before the cache, so a cached answer whose n
 
 - the name of a record that was added or replaced, for every type, since a CNAME there changes every type;
 - every name below the parent of a new **wildcard record**;
-- every ancestor that became an empty non-terminal because of a new record;
+- every ancestor that became an empty non-terminal because of a new record (dropped in v4 §4.1: those are forwarded now);
 - every name at or below a new zone.
 
 Deleting records or zones drops nothing.

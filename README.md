@@ -292,6 +292,15 @@ client gets SERVFAIL. Responses have RA=1 when an upstream is configured.
 
 Local records always win. A local CNAME that points at a non-local name is
 followed upstream, and the upstream's answer is appended to the local chain.
+The names above a local record outside every zone (`test` and the root for
+`api.test`) are still forwarded, so a validating client can fetch `. DNSKEY`
+and `com DS` through microdns.
+
+Forwarded replies are relayed byte for byte, DNSSEC records included, so a
+validating client can check forwarded names itself. Local answers are never
+signed: under a signed parent (the root proves that `.test` does not exist) a
+validator cannot accept them, so exempt the local names from validation, with a
+negative trust anchor (RFC 7646) where the client supports one.
 
 Upstreams must be IP literals with an optional port (`1.1.1.1`,
 `1.1.1.1:5353`, `[2606:4700:4700::1111]:53`): the image has no `resolv.conf`,

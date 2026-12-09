@@ -69,12 +69,12 @@ struct Decision {
 
 // Decides how to answer a question (v2 spec §5), without any I/O. Without an
 // upstream (`forwarding` false) the decision is always local and equals
-// `answer_question`. With one, a name that answer_question would make
-// NXDOMAIN and that lies outside every zone is forwarded: the query name
-// itself (`forward`), or the target of a local CNAME chain
-// (`forward_target`). Names inside a zone, local records, empty
-// non-terminals, wildcard matches and failed chains (loops, too long) stay
-// local.
+// `answer_question`. With one, a name outside every zone that
+// answer_question would make NXDOMAIN, or that is an empty non-terminal (the
+// root included, v4 spec §4), is forwarded: the query name itself
+// (`forward`), or the target of a local CNAME chain (`forward_target`).
+// Names inside a zone, local records, wildcard matches and failed chains
+// (loops, too long) stay local.
 Decision decide_question(const RecordIndex::Reader& index, const ZoneSet& zones, const WireName& qname,
                          std::uint16_t qtype, bool forwarding);
 

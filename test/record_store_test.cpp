@@ -663,22 +663,12 @@ TEST(RecordStoreCache, WildcardDropsNamesBelowItsParent) {
     EXPECT_EQ(s.names(), (Names{"lab.test", "other.test"}));
 }
 
-TEST(RecordStoreCache, NewEmptyNonTerminalsAreDropped) {
+TEST(RecordStoreCache, NewEmptyNonTerminalsAreKept) {
     CachedStore s({"b.c.test", "c.test", "test", "x.c.test"});
-    ok(s.store.add(std::vector{make("c.test", a("192.0.2.1"))}));
-    // test became an empty non-terminal; c.test holds the record.
-    EXPECT_EQ(s.names(), (Names{"b.c.test", "x.c.test"}));
-
-    // Refill the ancestors: b.c.test becomes an empty non-terminal, but
-    // c.test has records, so it and test stay.
-    for (std::string_view text : {"c.test", "test"}) {
-        const WireName name = WireName::from(dn(text));
-        UpstreamReply reply;
-        reply.answers.push_back(ResourceRecord{name, 60, OpaqueData{type_a, class_in, {1}}});
-        ASSERT_TRUE(s.cache.store(Question{name, type_a}, reply));
-    }
     ok(s.store.add(std::vector{make("a.b.c.test", a("192.0.2.2"))}));
-    EXPECT_EQ(s.names(), (Names{"c.test", "test", "x.c.test"}));
+    // b.c.test, c.test and test became empty non-terminals, which are still
+    // forwarded, so their cached answers can still be served.
+    EXPECT_EQ(s.names(), (Names{"b.c.test", "c.test", "test", "x.c.test"}));
 }
 
 TEST(RecordStoreCache, ZoneAddDropsNamesAtOrBelowIt) {

@@ -8,6 +8,7 @@ v4 adds:
 
 - **Faults**: rules that make a name, or a name and type, answer SERVFAIL or get no reply at all, so a client's temporary-error paths can be tested ([ADR 0005](adr/0005-faults-are-rules-beside-records.md)).
 - **TLSA records** (RFC 6698), so DANE lookups can be tested (§3).
+- **Empty non-terminals are forwarded** outside zones, so a validating client can build the DNSSEC chain through microdns (§4, [ADR 0006](adr/0006-dnssec-passes-through-local-answers-stay-unsigned.md)).
 
 ## 2. Faults
 
@@ -87,9 +88,25 @@ Without DNSSEC signing no resolver treats these answers as authenticated: this c
 
 TLSA is offered wherever the record types are: the records view's type filter, the record dialog, and the faults dialog. The dialog shows Usage, Selector and Matching type as number inputs (0–255) and Association data as a text input. The records table shows the data as `<usage> <selector> <matching_type> <hex>`, like `dig`.
 
-## 4. Tests
+## 4. DNSSEC through forwarding
+
+A validating client (DO set, building the chain itself) asks for the DNSKEY and DS records of every name from the answer up to the root. With a local record such as `grill-probe.test`, the names above it (`test` and the root) were empty non-terminals, answered locally with NODATA, so `. DNSKEY` and `test DS` never reached the upstream and every chain broke, for local and forwarded names alike.
+
+### 4.1 Answer logic
+
+v2 §5 step 1 changes: with an upstream configured, an empty non-terminal outside every zone, the root included, is not local; it is forwarded (step 3), like a name with no records. A local CNAME chain ending at one forwards it as its target. Inside a zone an empty non-terminal is still NODATA with the zone's SOA, and without an upstream it is still NODATA, as in v1.
+
+Because such names are never answered locally, a new record no longer shadows the cached answers of its ancestors: v3 §3.3 no longer drops "every ancestor that became an empty non-terminal because of a new record".
+
+### 4.2 What is not changed
+
+- Forwarded replies stay byte for byte as the upstream sent them (v2 §6), except the ID and RA: DO, CD, the EDNS buffer size, RRSIG, NSEC and NSEC3 records and AD all pass through. A reply larger than the client's UDP limit is truncated to the question with TC set, and the client retries over TCP.
+- Local answers are not signed and carry AD=0. Under a signed parent, a validator finds a signed denial (the root's NSEC proving `.test` does not exist) or a signed delegation without the local data, so it cannot accept a local answer as secure or as provably unsigned. microdns does not try to change that: a client that validates must exempt the local names, for instance with a negative trust anchor (RFC 7646) for the test domain.
+
+## 5. Tests
 
 - Unit tests for the fault set (matching, precedence of a typed fault, replacement, removal by id, owner and all, ordering), the fault JSON, the answer logic with a fault, and the query log forms.
 - Integration tests through a whole server with an in-process upstream: SERVFAIL and no reply over UDP and TCP, for a name inside a zone and a forwarded name, a fault over a local record, and that removing the fault restores the earlier answer.
 - Client tests for the faults view and the query log's fault rows.
 - Unit tests for TLSA: JSON parsing and output (ranges, hex rules, case), the stored text form, the RDATA wire form, duplicates, and the cache's reading of relayed TLSA RDATA. Integration tests that add a TLSA record over the API and read the exact RDATA back over UDP and TCP. Client tests for the TLSA dialog fields and table text.
+- Unit tests that empty non-terminals and the root are forwarded outside zones and stay local inside one or without an upstream, and that a new record keeps its ancestors' cached answers. An integration test with the in-process upstream that the parent and the root of a local record reach the upstream with DO set, over UDP and TCP.

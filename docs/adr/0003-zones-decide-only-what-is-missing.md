@@ -2,7 +2,7 @@
 
 A zone is a name microdns declares as its own, together with every name below it. Zones do not gate where records may be added: any name can still hold records, in a zone or not, as in [ADR 0002](0002-zoneless-records.md). A zone only decides the answer for a name microdns has nothing for. The rule, in order:
 
-1. A name with local records, a wildcard match or local descendants is answered locally, NODATA included.
+1. A name with local records, a wildcard match or local descendants is answered locally, NODATA included. (Since [ADR 0006](0006-dnssec-passes-through-local-answers-stay-unsigned.md), a name with only local descendants is forwarded when it is outside every zone.)
 2. Otherwise, inside a zone: NXDOMAIN, with the zone's SOA.
 3. Otherwise, with an upstream configured: forward.
 4. Otherwise: NXDOMAIN, as in v1.

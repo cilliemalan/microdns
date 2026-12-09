@@ -168,8 +168,12 @@ Decision decide_question(const RecordIndex::Reader& index, const ZoneSet& zones,
 
     while (true) {
         const Match match = lookup(index, zones, current);
-        if (match.kind == Match::Kind::nxdomain) {
-            if (forwarding && !enclosing_zone(zones, current)) {
+        // An empty non-terminal outside every zone (the root included) is
+        // forwarded like a missing name, so a local record never hides the
+        // real name above it, such as `com DS` or `. DNSKEY` (v4 spec §4).
+        const bool outside = forwarding && !enclosing_zone(zones, current);
+        if (match.kind == Match::Kind::nxdomain || (outside && match.kind == Match::Kind::nodata)) {
+            if (outside) {
                 decision.kind = cnames == 0 ? Decision::Kind::forward : Decision::Kind::forward_target;
                 decision.target = std::move(current);
                 return decision;

@@ -49,9 +49,19 @@ With local validation on (DO set, the client building the chain itself), every a
 how microdns forwards the validator's queries (DO or CD handling, EDNS buffer size, truncation and the TCP retry,
 RRSIGs dropped from a section), or how DnsClientX builds the chain over plain UDP.
 
-- [ ] Reproduce with DnsClientX (`Resolve(name, type, requestDnsSec: true, validateDnsSec: true)`), against microdns
+- [x] Reproduce with DnsClientX (`Resolve(name, type, requestDnsSec: true, validateDnsSec: true)`), against microdns
   and against `1.1.1.1` directly, and compare the replies to the DNSKEY, DS and RRSIG queries byte for byte.
-- [ ] If microdns changes a forwarded reply in a way that breaks validation, fix it and add an integration test with
-  the in-process upstream. If the cause is the client, record that here and close the item.
-- [ ] Decide what a validating client should see for a local record under a signed parent such as `com`: today it
-  cannot prove the answer is legitimately unsigned.
+  (Forwarded replies matched `1.1.1.1` byte for byte apart from the ID, TTLs and the upstream's own record order.
+  The failures began once a local record existed: `grill-probe.test` made `test` and the root empty non-terminals,
+  answered locally with NODATA, so `. DNSKEY` and `test DS` never reached the upstream.)
+- [x] If microdns changes a forwarded reply in a way that breaks validation, fix it and add an integration test with
+  the in-process upstream. If the cause is the client, record that here and close the item. (Empty non-terminals
+  outside every zone are now forwarded: v4 spec §4, ADR 0006,
+  `ForwardingTest.EmptyNonTerminalsAboveLocalRecordsAreForwarded`. DnsClientX now validates `cloudflare.com A` and
+  `example.com A` as Secure through microdns. It still reports `cloudflare.com MX` as Bogus, also against `1.1.1.1`
+  directly, while `delv` fully validates it through microdns: a DnsClientX bug.)
+- [x] Decide what a validating client should see for a local record under a signed parent such as `com`: today it
+  cannot prove the answer is legitimately unsigned. (Local answers stay unsigned with AD=0 and microdns fakes no
+  proofs, so validators see them as indeterminate or bogus; a validating client must exempt its local names, with a
+  negative trust anchor (RFC 7646) where it has one. DnsClientX 2.3.1 has none, so Remailer must skip validation
+  for its local names itself. ADR 0006.)

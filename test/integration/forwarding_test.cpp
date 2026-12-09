@@ -207,6 +207,42 @@ TEST_F(ForwardingTest, NamesInsideAZoneAreNotForwarded) {
     EXPECT_EQ(result->authority[0].type, SOA);
 }
 
+TEST_F(ForwardingTest, EmptyNonTerminalsAboveLocalRecordsAreForwarded) {
+    // api.test is local, which makes test and the root empty non-terminals
+    // here; a validating client still needs their real answers (v4 spec §4).
+    add(upstream_index_, next_id_, "test", "203.0.113.7");
+    QueryLogBuffer log(16);
+    start({upstream()}, {.query_log = &log});
+    const test::QueryOptions dnssec{.edns_payload = 1232, .dnssec_ok = true};
+
+    const auto parent = udp("test", A, dnssec);
+    ASSERT_TRUE(parent);
+    EXPECT_EQ(parent->header.rcode, 0);
+    ASSERT_EQ(parent->answers.size(), 1u);
+    EXPECT_EQ(parent->answers[0].rdata, (Bytes{203, 0, 113, 7}));
+
+    TcpDnsClient client(port());
+    ASSERT_TRUE(client.connected());
+    const auto root = client.exchange(make_query("", 2 /* NS, at the root */, dnssec));
+    ASSERT_TRUE(root);
+    ASSERT_TRUE(decode_result(*root));
+
+    const auto entries = log.list();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].source, QuerySource::forwarded);
+    EXPECT_EQ(entries[1].name, ".");
+    EXPECT_EQ(entries[1].source, QuerySource::forwarded);
+    const auto upstream_entries = upstream_log_.list();
+    ASSERT_EQ(upstream_entries.size(), 2u);
+    EXPECT_EQ(upstream_entries[1].name, ".");
+
+    // The local record itself is still answered here.
+    const auto local = udp("api.test", A, dnssec);
+    ASSERT_TRUE(local);
+    EXPECT_TRUE(local->header.aa);
+    EXPECT_EQ(local->answers.at(0).rdata, (Bytes{192, 0, 2, 1}));
+}
+
 TEST_F(ForwardingTest, AReplyOverTheClientsLimitIsTruncated) {
     start();
     const auto small = udp("big.example");

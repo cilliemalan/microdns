@@ -24,6 +24,10 @@ _Avoid_: Catch-all, pattern record
 A name that microdns declares as its own, together with every name below it. A zone decides only what happens to a name microdns has no records for: inside a zone the name does not exist; outside, the query can go to an upstream. Records can be added at any name, in a zone or not.
 _Avoid_: Domain, local suffix, namespace
 
+**Empty non-terminal**:
+A name with no records of its own but with records below it, like `test` when only `api.test` has records. Inside a zone it exists and answers NODATA; outside every zone, with an upstream, it is forwarded like any name microdns has no records for.
+_Avoid_: Parent name, intermediate name
+
 **Upstream**:
 A real DNS resolver that microdns forwards a query to when it has no records for the name and the name is outside every zone.
 _Avoid_: Forwarder, parent resolver

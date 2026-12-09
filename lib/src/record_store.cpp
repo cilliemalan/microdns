@@ -53,23 +53,15 @@ void RecordStore::purge_cache(std::span<const DomainName> names) const {
         return;
     }
     CachePurge purge;
-    {
-        auto reader = index_->read();
-        for (const DomainName& name : names) {
-            // A CNAME at the name changes every type there.
-            purge.names.push_back(name);
-            if (name.is_wildcard()) {
-                // The wildcard may now answer any name below its parent.
-                purge.below.push_back(*name.parent());
-            }
-            // Ancestors without records of their own are empty non-terminals
-            // now. The first one with records existed before, and so did
-            // everything above it.
-            for (auto ancestor = name.parent(); ancestor && reader.records_at(*ancestor) == nullptr;
-                 ancestor = ancestor->parent()) {
-                purge.names.push_back(*ancestor);
-            }
+    for (const DomainName& name : names) {
+        // A CNAME at the name changes every type there.
+        purge.names.push_back(name);
+        if (name.is_wildcard()) {
+            // The wildcard may now answer any name below its parent.
+            purge.below.push_back(*name.parent());
         }
+        // Ancestors that became empty non-terminals shadow nothing: with an
+        // upstream they are still forwarded (v4 spec §4).
     }
     cache_->purge(purge);
 }
