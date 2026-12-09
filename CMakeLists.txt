@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 
-project(microdns VERSION 3.0.0 LANGUAGES C CXX)
+project(microdns VERSION 3.1.0 LANGUAGES C CXX)
 
 option(MICRODNS_STATIC "Link executables fully statically" OFF)
 option(MICRODNS_WERROR "Treat compiler warnings as errors" OFF)
