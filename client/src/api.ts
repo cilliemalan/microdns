@@ -124,6 +124,14 @@ export function getZones(): Promise<Zone[]> {
   return request<Zone[]>("/zones")
 }
 
+export function addZone(name: string): Promise<Zone> {
+  return request<Zone>(`/zones/${encodeURIComponent(name)}`, "PUT")
+}
+
+export function deleteZone(name: string): Promise<void> {
+  return request<void>(`/zones/${encodeURIComponent(name)}`, "DELETE")
+}
+
 export function getRecords(): Promise<DnsRecord[]> {
   return request<DnsRecord[]>("/records")
 }

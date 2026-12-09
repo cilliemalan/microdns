@@ -218,3 +218,7 @@ body {
 .record-form [data-slot="select-trigger"][data-readonly] {
   color: var(--ui-muted-foreground);
 }
+
+.zones-table td:nth-child(3) {
+  font-family: inherit;
+}

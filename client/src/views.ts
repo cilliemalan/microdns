@@ -1,7 +1,8 @@
-import { getCache, getQueries, getZones, HttpError, Unauthorized } from "./api.ts"
+import { getCache, getQueries, HttpError, Unauthorized } from "./api.ts"
 import { showError } from "./error.ts"
 import { recordsView } from "./records.ts"
 import type { ViewName } from "./router.ts"
+import { zonesView } from "./zones.ts"
 
 export interface ViewContext {
   params: URLSearchParams
@@ -84,9 +85,5 @@ export const viewsByName: Record<ViewName, View> = {
     count: (n) => plural(n, "query", "queries"),
     disabled: "The query log is disabled. Set MICRODNS_QUERY_LOG_SIZE to turn it on.",
   }),
-  zones: listView({
-    title: viewTitles.zones,
-    load: getZones,
-    count: (n) => plural(n, "zone", "zones"),
-  }),
+  zones: zonesView,
 }
