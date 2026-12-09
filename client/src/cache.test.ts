@@ -38,7 +38,14 @@ const https = answer("example.com", "HTTPS", [
 const missing = answer("nowhere.example.com", "A", [], { rcode: "NXDOMAIN", ttl: 30 })
 const plain = answer("example.com", "A", [a("example.com", "93.184.215.14"), a("example.com", "93.184.215.15")])
 
-const answers = () => structuredClone([plain, https, missing, chain])
+// The fixtures above are built when the module loads, possibly seconds before a
+// test runs on a busy machine: restamp them as cached just now, keeping their age.
+const fresh = (cached: CachedAnswer): CachedAnswer => ({
+  ...structuredClone(cached),
+  cached: new Date(Date.now() - (cached.ttl - cached.remaining) * 1000).toISOString(),
+})
+
+const answers = () => [plain, https, missing, chain].map(fresh)
 
 describe("helpers", () => {
   test("cached records are formatted as in the records table, or as hex", () => {
@@ -155,7 +162,7 @@ test("the TTL counts down every second, and a row goes when it reaches 0", async
   let now = Date.now()
   vi.spyOn(Date, "now").mockImplementation(() => now)
   const interval = vi.spyOn(globalThis, "setInterval")
-  fakeServer({ cache: [answer("short.test", "A", [a("short.test", "192.0.2.1")], { ttl: 2 }), plain] })
+  fakeServer({ cache: [answer("short.test", "A", [a("short.test", "192.0.2.1")], { ttl: 2 }), fresh(plain)] })
   mount()
   const view = await cacheView("2 cached answers")
   expect(rows().map((row) => row[4])).toEqual(["300", "2"])

@@ -1,4 +1,6 @@
-FROM node:24-alpine AS client
+# The client bundle does not depend on the CPU, so build and test it once on the
+# build machine's own platform rather than under emulation for each target.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS client
 
 # Corepack installs the pnpm version pinned in package.json's packageManager.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0

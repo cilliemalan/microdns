@@ -167,7 +167,8 @@ test("the page keeps the newest 1000 entries", async () => {
   await queriesView("1000 queries")
   expect(names()[0]).toBe("n1001.test")
   expect(names().at(-1)).toBe("n2.test")
-})
+  // Rendering 1000 rows in jsdom takes seconds, more on a busy machine.
+}, 30_000)
 
 test("Pause stops polling until resumed, and resuming fetches what arrived", async () => {
   const server: FakeServer = { queries: structuredClone(queries.slice(0, 1)) }
