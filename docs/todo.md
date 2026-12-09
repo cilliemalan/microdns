@@ -4,11 +4,11 @@ Work through the phases in order. Each step is small enough for one commit and i
 
 ## Phase 1: Updating one record (§2.1)
 
-- [ ] Repository: update one row by id in a transaction.
-- [ ] Index: swap one record under one exclusive lock.
-- [ ] Store: `update(id, record)` with the name/type check, the duplicate check and the CNAME rules checked against the result.
-- [ ] API: `PUT /records/{id}`, with 400, 404 and 409.
-- [ ] Integration test: queries during an update never see the record set without the record.
+- [x] Repository: update one row by id in a transaction.
+- [x] Index: swap one record under one exclusive lock.
+- [x] Store: `update(id, record)` with the name/type check, the duplicate check and the CNAME rules checked against the result.
+- [x] API: `PUT /records/{id}`, with 400, 404 and 409.
+- [x] Integration test: queries during an update never see the record set without the record.
 
 ## Phase 2: Cache core (§3.1)
 

@@ -535,6 +535,42 @@ TEST_F(EndToEndTest, QueriesDuringAReplaceAlwaysSeeARecordSet) {
     EXPECT_EQ(json::parse(api("GET", "/records?name=swap.test").body).size(), 2u);
 }
 
+TEST_F(EndToEndTest, QueriesDuringAnUpdateNeverMissTheRecord) {
+    start();
+    add({{"name", "update.test"}, {"type", "A"}, {"address", "198.51.100.1"}});
+    add({{"name", "update.test"}, {"type", "A"}, {"address", "192.0.2.0"}});
+    const std::string id = json::parse(api("GET", "/records?name=update.test").body)[1]["id"];
+
+    std::atomic<bool> done{false};
+    std::atomic<int> answered{0};
+    std::atomic<int> failures{0};
+    std::thread querier([&] {
+        while (!done) {
+            auto result = query(Transport::udp, "update.test", A);
+            if (!result || result->header.rcode != NOERROR || result->answers.size() != 2) {
+                ++failures;
+            } else {
+                ++answered;
+            }
+        }
+    });
+
+    for (int i = 1; i <= 200; ++i) {
+        const json record = {{"name", "update.test"}, {"type", "A"}, {"address", std::format("192.0.2.{}", i)}};
+        auto response = api("PUT", "/records/" + id, record.dump());
+        ASSERT_EQ(response.status, 200) << response.body;
+        EXPECT_EQ(json::parse(response.body)["id"], id);
+    }
+    done = true;
+    querier.join();
+
+    EXPECT_EQ(failures, 0);
+    EXPECT_GT(answered, 0);
+    auto listed = json::parse(api("GET", "/records?name=update.test").body);
+    ASSERT_EQ(listed.size(), 2u);
+    EXPECT_EQ(listed[1]["address"], "192.0.2.200");
+}
+
 // ---------------------------------------------------------------------------
 // Truncation
 

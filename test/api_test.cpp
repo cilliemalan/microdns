@@ -227,7 +227,7 @@ TEST_F(ApiTest, UnknownPathsGet404) {
 TEST_F(ApiTest, WrongMethodsGet405) {
     EXPECT_EQ(call("PATCH", "/records").status, 405);
     EXPECT_EQ(call("POST", "/records/1").status, 405);
-    EXPECT_EQ(call("PUT", "/records/1").status, 405);
+    EXPECT_EQ(call("PATCH", "/records/1").status, 405);
     EXPECT_EQ(call("POST", "/healthz").status, 405);
     EXPECT_EQ(call("DELETE", "/healthz").status, 405);
 }
@@ -453,6 +453,60 @@ TEST_F(ApiListTest, DeleteRejectsBadCombinations) {
         EXPECT_FALSE(error_of(r).empty());
     }
     EXPECT_EQ(store_.list().size(), 4u);
+}
+
+// --- PUT /records/{id} (update one record) ---
+
+TEST_F(ApiTest, PutByIdUpdatesTheRecordInPlace) {
+    json old = post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"owner", "a"}, {"ttl", 60}});
+    const std::string id = old["id"];
+
+    auto r = call("PUT", "/records/" + id,
+                  json{{"name", "API.test."}, {"type", "a"}, {"address", "192.0.2.9"}}.dump());
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    ASSERT_TRUE(r.body);
+    EXPECT_EQ((*r.body)["id"], id);
+    EXPECT_EQ((*r.body)["address"], "192.0.2.9");
+    EXPECT_EQ((*r.body)["ttl"], 0);
+    EXPECT_FALSE(r.body->contains("owner"));
+
+    auto got = call("GET", "/records/" + id);
+    EXPECT_EQ(got.body, r.body);
+}
+
+TEST_F(ApiTest, PutByIdOfAnUnknownRecordIs404) {
+    auto r = call("PUT", "/records/42", json{{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}}.dump());
+    EXPECT_EQ(r.status, 404);
+    EXPECT_FALSE(error_of(r).empty());
+}
+
+TEST_F(ApiTest, PutByIdRejectsBadBodiesAndOtherNamesOrTypes) {
+    json old = post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    const std::string target = "/records/" + old["id"].get<std::string>();
+    for (const std::string& body : {std::string("nope"), std::string("[]"),
+                                   std::string(R"({"name":"api.test","type":"A"})"),
+                                   std::string(R"({"name":"web.test","type":"A","address":"192.0.2.2"})"),
+                                   std::string(R"({"name":"api.test","type":"TXT","text":"t"})")}) {
+        auto r = call("PUT", target, body);
+        EXPECT_EQ(r.status, 400) << body;
+        EXPECT_FALSE(error_of(r).empty()) << body;
+    }
+    EXPECT_EQ(store_.get(old["id"].get<std::string>())->data, RecordData(*Ipv4Address::parse("192.0.2.1")));
+}
+
+TEST_F(ApiTest, PutByIdConflictsWithAnotherRecordOrACnameRule) {
+    json first = post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}});
+    json second = post({{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.2"}});
+    auto r = call("PUT", "/records/" + second["id"].get<std::string>(),
+                  json{{"name", "api.test"}, {"type", "A"}, {"address", "192.0.2.1"}, {"ttl", 5}}.dump());
+    EXPECT_EQ(r.status, 409);
+    EXPECT_FALSE(error_of(r).empty());
+
+    json a = post({{"name", "alias.test"}, {"type", "CNAME"}, {"target", "a.test"}, {"owner", "x"}});
+    post({{"name", "alias.test"}, {"type", "CNAME"}, {"target", "a.test"}, {"owner", "y"}});
+    r = call("PUT", "/records/" + a["id"].get<std::string>(),
+             json{{"name", "alias.test"}, {"type", "CNAME"}, {"target", "b.test"}, {"owner", "x"}}.dump());
+    EXPECT_EQ(r.status, 409);
 }
 
 // --- PUT /records (replace a record set) ---

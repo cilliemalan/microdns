@@ -218,6 +218,17 @@ bool RecordIndex::replace(const DomainName& name, RecordType type, std::vector<R
     return true;
 }
 
+bool RecordIndex::update(Record record) {
+    std::unique_lock lock(mutex_);
+    auto it = by_id_.find(record.id);
+    if (it == by_id_.end() || it->second.name != record.name || it->second.type() != record.type()) {
+        return false;
+    }
+    // The map node stays put, so the pointer in by_name_ keeps its place.
+    it->second = std::move(record);
+    return true;
+}
+
 std::optional<Record> RecordIndex::remove(std::string_view id) {
     std::unique_lock lock(mutex_);
     auto it = by_id_.find(id);

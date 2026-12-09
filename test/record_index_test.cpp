@@ -367,6 +367,52 @@ TEST(RecordIndex, ReadersNeverSeeAReplacedSetMissing) {
     EXPECT_EQ(empty_reads, 0);
 }
 
+TEST(RecordIndex, UpdateSwapsOneRecordInPlace) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "api.test", a("192.0.2.1"), "alice", 60)));
+    ASSERT_TRUE(index.insert(make("2", "api.test", a("192.0.2.2"))));
+
+    ASSERT_TRUE(index.update(make("1", "api.test", a("192.0.2.9"), {}, 300)));
+
+    auto reader = index.read();
+    auto set = reader.records_at(name("api.test"), RecordType::A);
+    ASSERT_EQ(set.size(), 2u);
+    EXPECT_EQ(set[0]->id, "1");
+    EXPECT_EQ(set[0]->data, a("192.0.2.9"));
+    EXPECT_EQ(set[0]->ttl, 300u);
+    EXPECT_FALSE(set[0]->owner);
+    EXPECT_EQ(reader.find("1"), set[0]);
+}
+
+TEST(RecordIndex, UpdateRejectsUnknownIdsAndOtherNamesOrTypes) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "api.test", a("192.0.2.1"))));
+    EXPECT_FALSE(index.update(make("2", "api.test", a("192.0.2.9"))));
+    EXPECT_FALSE(index.update(make("1", "web.test", a("192.0.2.9"))));
+    EXPECT_FALSE(index.update(make("1", "api.test", txt("t"))));
+    EXPECT_EQ(index.read().find("1")->data, a("192.0.2.1"));
+}
+
+TEST(RecordIndex, ReadersNeverSeeAnUpdatedRecordMissing) {
+    RecordIndex index;
+    ASSERT_TRUE(index.insert(make("1", "api.test", a("192.0.2.1"))));
+    std::atomic<bool> done{false};
+    std::atomic<int> bad_reads{0};
+    std::thread reader_thread([&] {
+        while (!done) {
+            if (index.read().records_at(name("api.test"), RecordType::A).size() != 1) {
+                ++bad_reads;
+            }
+        }
+    });
+    for (int i = 0; i < 2000; ++i) {
+        ASSERT_TRUE(index.update(make("1", "api.test", a(i % 2 ? "192.0.2.1" : "192.0.2.2"))));
+    }
+    done = true;
+    reader_thread.join();
+    EXPECT_EQ(bad_reads, 0);
+}
+
 TEST(RecordIndex, ReadersRunAlongsideWriters) {
     RecordIndex index;
     std::thread writer([&] {

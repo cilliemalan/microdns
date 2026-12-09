@@ -80,6 +80,7 @@ private:
     ApiResponse put_records(const ApiRequest& request) const;
     ApiResponse delete_records(const ApiRequest& request) const;
     ApiResponse get_record(std::string_view id) const;
+    ApiResponse put_record(std::string_view id, const ApiRequest& request) const;
     ApiResponse delete_record(std::string_view id) const;
     ApiResponse get_queries(const ApiRequest& request) const;
     ApiResponse get_zones() const;

@@ -400,6 +400,39 @@ std::expected<std::vector<std::string>, std::string> RecordRepository::insert_ro
     return ids;
 }
 
+std::expected<bool, std::string> RecordRepository::update(std::string_view id, const Record& record) {
+    auto value = parse_id(id);
+    if (!value) {
+        return false;
+    }
+    Transaction tx(db_);
+    if (auto r = tx.begin(); !r) {
+        return std::unexpected(r.error());
+    }
+    Statement stmt(db_, "UPDATE records SET owner = ?, name = ?, type = ?, ttl = ?, data = ? WHERE id = ?");
+    if (!stmt.ok()) {
+        return std::unexpected(db_error(db_, "cannot update record"));
+    }
+    if (record.owner) {
+        stmt.bind(1, record.owner->str());
+    } else {
+        stmt.bind_null(1);
+    }
+    stmt.bind(2, record.name.str());
+    stmt.bind(3, to_string(record.type()));
+    stmt.bind(4, static_cast<std::int64_t>(record.ttl));
+    stmt.bind(5, record_data_to_text(record.data));
+    stmt.bind(6, *value);
+    if (stmt.step() != SQLITE_DONE) {
+        return std::unexpected(db_error(db_, "cannot update record"));
+    }
+    const bool updated = sqlite3_changes(db_) > 0;
+    if (auto r = tx.commit(); !r) {
+        return std::unexpected(r.error());
+    }
+    return updated;
+}
+
 std::expected<bool, std::string> RecordRepository::remove(std::string_view id) {
     auto value = parse_id(id);
     if (!value) {

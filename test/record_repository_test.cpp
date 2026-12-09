@@ -253,6 +253,40 @@ TEST(RecordRepository, RemoveById) {
     EXPECT_EQ(left[0].id, ids[1]);
 }
 
+TEST(RecordRepository, UpdateOverwritesOneRowAndKeepsItsId) {
+    auto repo = memory();
+    auto ids = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1"), "alice", 60),
+                                          make("a.test", a("192.0.2.2"))}));
+    EXPECT_TRUE(ok(repo.update(ids[0], make("a.test", a("192.0.2.9"), {}, 300))));
+
+    auto all = ok(repo.load_all());
+    ASSERT_EQ(all.size(), 2u);
+    EXPECT_EQ(all[0].id, ids[0]);
+    EXPECT_EQ(all[0].data, a("192.0.2.9"));
+    EXPECT_EQ(all[0].ttl, 300u);
+    EXPECT_FALSE(all[0].owner);
+    EXPECT_EQ(all[1].data, a("192.0.2.2"));
+}
+
+TEST(RecordRepository, UpdateOfAnUnknownIdChangesNothing) {
+    auto repo = memory();
+    auto ids = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1"))}));
+    for (const char* id : {"999", "abc", "", "-1"}) {
+        EXPECT_FALSE(ok(repo.update(id, make("a.test", a("192.0.2.9"))))) << id;
+    }
+    EXPECT_EQ(ok(repo.load_all())[0].data, a("192.0.2.1"));
+}
+
+TEST(RecordRepository, UpdateIntoADuplicateFailsAndChangesNothing) {
+    auto repo = memory();
+    auto ids = ok(repo.insert(std::vector{make("a.test", a("192.0.2.1")), make("a.test", a("192.0.2.2"))}));
+    EXPECT_FALSE(repo.update(ids[1], make("a.test", a("192.0.2.1"))));
+    auto all = ok(repo.load_all());
+    EXPECT_EQ(all[1].data, a("192.0.2.2"));
+    // The failed statement left no transaction open.
+    EXPECT_TRUE(ok(repo.update(ids[1], make("a.test", a("192.0.2.3")))));
+}
+
 TEST(RecordRepository, RemoveMatchingFilters) {
     auto repo = memory();
     ok(repo.insert(std::vector{

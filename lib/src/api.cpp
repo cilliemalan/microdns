@@ -47,6 +47,8 @@ ApiResponse store_error(const StoreError& e) {
         return error(400, e.message);
     case StoreError::Kind::conflict:
         return error(409, e.message);
+    case StoreError::Kind::not_found:
+        return error(404, e.message);
     case StoreError::Kind::storage:
         break;
     }
@@ -364,7 +366,7 @@ ApiResponse Api::handle(const ApiRequest& request) const {
         if (method != "GET" && method != "POST" && method != "PUT" && method != "DELETE") {
             return error(405, "method not allowed");
         }
-    } else if (method != "GET" && method != "DELETE") {
+    } else if (method != "GET" && method != "PUT" && method != "DELETE") {
         return error(405, "method not allowed");
     }
 
@@ -385,6 +387,9 @@ ApiResponse Api::handle(const ApiRequest& request) const {
         return delete_records(request);
     }
     const std::string_view id = path.substr(records_prefix.size());
+    if (method == "PUT") {
+        return put_record(id, request);
+    }
     return method == "GET" ? get_record(id) : delete_record(id);
 }
 
@@ -516,6 +521,25 @@ ApiResponse Api::get_record(std::string_view id) const {
         return error(404, "record not found");
     }
     return json_response(200, record_to_json(*record));
+}
+
+ApiResponse Api::put_record(std::string_view id, const ApiRequest& request) const {
+    json body = json::parse(request.body, nullptr, false);
+    if (body.is_discarded()) {
+        return error(400, "request body is not valid JSON");
+    }
+    if (!body.is_object()) {
+        return error(400, "request body must be a record object");
+    }
+    auto record = record_from_json(body);
+    if (!record) {
+        return error(400, record.error());
+    }
+    auto updated = store_->update(id, *record);
+    if (!updated) {
+        return store_error(updated.error());
+    }
+    return json_response(200, record_to_json(*updated));
 }
 
 ApiResponse Api::delete_record(std::string_view id) const {

@@ -150,6 +150,55 @@ std::expected<std::vector<Record>, StoreError> RecordStore::replace(const Domain
     return fresh;
 }
 
+std::expected<Record, StoreError> RecordStore::update(std::string_view id, const Record& record) {
+    Record updated = record;
+    {
+        auto reader = index_->read();
+        const Record* stored = reader.find(id);
+        if (stored == nullptr) {
+            return std::unexpected(StoreError{StoreError::Kind::not_found, "record not found"});
+        }
+        if (stored->name != record.name || stored->type() != record.type()) {
+            return std::unexpected(StoreError{
+                StoreError::Kind::invalid,
+                std::format("record {} is {} {}; its name and type cannot change", stored->id,
+                            stored->name.str(), to_string(stored->type()))});
+        }
+        updated.id = stored->id;
+
+        // The record set as it would be after the update.
+        std::vector<Record> result;
+        for (const Record* other : reader.records_at(record.name, record.type())) {
+            if (other->id == updated.id) {
+                result.push_back(updated);
+                continue;
+            }
+            if (is_duplicate(*other, updated)) {
+                return std::unexpected(StoreError{
+                    StoreError::Kind::conflict,
+                    std::format("record {} already holds this data", other->id)});
+            }
+            result.push_back(*other);
+        }
+        if (auto checked = reader.check_cname_conflicts(record.name, record.type(), result); !checked) {
+            return std::unexpected(StoreError{StoreError::Kind::conflict, std::move(checked.error())});
+        }
+        // The read lock is released here: updating the index below takes it
+        // exclusively.
+    }
+
+    auto stored = repository_.update(updated.id, updated);
+    if (!stored) {
+        return std::unexpected(StoreError{StoreError::Kind::storage, std::move(stored.error())});
+    }
+    if (!*stored || !index_->update(updated)) {
+        std::cerr << "fatal: a committed record update does not match the index; "
+                     "the index no longer matches the database\n";
+        std::abort();
+    }
+    return updated;
+}
+
 std::optional<Record> RecordStore::get(std::string_view id) const {
     auto reader = index_->read();
     if (const Record* record = reader.find(id)) {

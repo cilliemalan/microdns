@@ -64,6 +64,11 @@ public:
     std::expected<Replaced, std::string> replace(const DomainName& name, RecordType type,
                                                  std::span<const Record> records);
 
+    // Overwrites the row with this id with `record` (its id is ignored), in
+    // one transaction. Returns false if there was none (including ids that
+    // are not decimal integers).
+    std::expected<bool, std::string> update(std::string_view id, const Record& record);
+
     // Deletes the record with this id. Returns false if there was none
     // (including ids that are not decimal integers).
     std::expected<bool, std::string> remove(std::string_view id);

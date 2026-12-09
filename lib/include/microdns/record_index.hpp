@@ -105,6 +105,12 @@ public:
     // an id that is empty, repeated, or held by a record outside the set.
     bool replace(const DomainName& name, RecordType type, std::vector<Record> records);
 
+    // Swaps the record with `record.id` for `record` under one exclusive lock,
+    // keeping its place in its record set, so no reader sees the set without
+    // it. Returns false (and changes nothing) if the id is unknown or the
+    // stored record has another name or type.
+    bool update(Record record);
+
     // Removes the record with this id and returns it, or nullopt if unknown.
     std::optional<Record> remove(std::string_view id);
 

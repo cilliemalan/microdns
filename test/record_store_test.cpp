@@ -287,6 +287,100 @@ TEST(RecordStore, ReplacementSurvivesReopen) {
     EXPECT_EQ(ids(store.list()), ids(next));
 }
 
+TEST(RecordStore, UpdateKeepsTheIdAndTakesTheRest) {
+    auto store = memory();
+    auto old = ok(store.add(std::vector{make("a.test", a("192.0.2.1"), "alice", 60),
+                                        make("a.test", a("192.0.2.2"))}));
+    Record next = make("a.test", a("192.0.2.9"), {}, 300);
+    next.id = "ignored";
+    auto updated = ok(store.update(old[0].id, next));
+    EXPECT_EQ(updated.id, old[0].id);
+    EXPECT_EQ(updated.data, a("192.0.2.9"));
+    EXPECT_EQ(updated.ttl, 300u);
+    EXPECT_FALSE(updated.owner);
+    EXPECT_EQ(store.get(old[0].id)->data, a("192.0.2.9"));
+    EXPECT_EQ(ids(store.list()), ids(old));
+}
+
+TEST(RecordStore, UpdateToItsOwnDataChangesOnlyTheTtl) {
+    auto store = memory();
+    auto old = ok(store.add(std::vector{make("a.test", a("192.0.2.1"), "alice", 60)}));
+    auto updated = ok(store.update(old[0].id, make("a.test", a("192.0.2.1"), "alice", 120)));
+    EXPECT_EQ(updated.ttl, 120u);
+}
+
+TEST(RecordStore, UpdateOfAnUnknownIdIsNotFound) {
+    auto store = memory();
+    auto result = store.update("42", make("a.test", a("192.0.2.1")));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::not_found);
+}
+
+TEST(RecordStore, UpdateCannotChangeNameOrType) {
+    auto store = memory();
+    auto old = ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+    for (const Record& next : {make("b.test", a("192.0.2.1")), make("a.test", txt("t"))}) {
+        auto result = store.update(old[0].id, next);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().kind, StoreError::Kind::invalid);
+    }
+    EXPECT_EQ(store.get(old[0].id)->data, a("192.0.2.1"));
+}
+
+TEST(RecordStore, UpdateIntoAnotherRecordOfTheSetConflicts) {
+    auto store = memory();
+    auto old = ok(store.add(std::vector{make("a.test", a("192.0.2.1"), "x"), make("a.test", a("192.0.2.2"))}));
+    auto result = store.update(old[1].id, make("a.test", a("192.0.2.1"), "x", 99));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::conflict);
+    EXPECT_EQ(store.get(old[1].id)->data, a("192.0.2.2"));
+    // The same data under another owner is a different record.
+    EXPECT_TRUE(store.update(old[1].id, make("a.test", a("192.0.2.1"))));
+}
+
+TEST(RecordStore, UpdateChecksCnameRulesAgainstTheResult) {
+    auto store = memory();
+    auto old = ok(store.add(std::vector{make("alias.test", cname("a.test"), "x"),
+                                        make("alias.test", cname("a.test"), "y")}));
+    // Changing one of two CNAMEs leaves two targets at the name.
+    auto result = store.update(old[0].id, make("alias.test", cname("b.test"), "x"));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::conflict);
+
+    // A lone CNAME can change its target.
+    ok(store.remove(old[1].id));
+    auto updated = ok(store.update(old[0].id, make("alias.test", cname("b.test"), "x")));
+    EXPECT_EQ(updated.data, cname("b.test"));
+}
+
+TEST(RecordStore, FailedUpdateCommitLeavesIndexUntouched) {
+    TempDb db;
+    auto store = ok(RecordStore::open(db.path()));
+    auto old = ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}));
+    db.exec("CREATE TRIGGER fail BEFORE UPDATE ON records BEGIN SELECT RAISE(ABORT, 'injected'); END");
+
+    auto result = store.update(old[0].id, make("a.test", a("192.0.2.2")));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, StoreError::Kind::storage);
+    EXPECT_EQ(store.get(old[0].id)->data, a("192.0.2.1"));
+}
+
+TEST(RecordStore, UpdateSurvivesReopen) {
+    TempDb db;
+    std::string id;
+    {
+        auto store = ok(RecordStore::open(db.path()));
+        id = ok(store.add(std::vector{make("a.test", a("192.0.2.1"))}))[0].id;
+        ok(store.update(id, make("a.test", a("192.0.2.2"), "x", 30)));
+    }
+    auto store = ok(RecordStore::open(db.path()));
+    auto record = store.get(id);
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record->data, a("192.0.2.2"));
+    EXPECT_EQ(record->ttl, 30u);
+    EXPECT_EQ(record->owner->str(), "x");
+}
+
 TEST(RecordStore, GetAndList) {
     auto store = memory();
     auto added = ok(store.add(std::vector{make("a.test", a("192.0.2.1"), "x"), make("b.test", txt("t"))}));
