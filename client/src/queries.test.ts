@@ -331,9 +331,50 @@ test("a failed fetch shows an error, and Try again recovers", async () => {
   const alert = await region.findByRole("alert")
   expect(within(alert).getByRole("heading", { name: "Cannot load the query log" })).toBeTruthy()
 
+  expect(alert.textContent).toContain("microdns answered with an error (500): internal error")
+  expect(alert.textContent).not.toContain("/queries")
+
   server.fail = []
   await user.click(within(alert).getByRole("button", { name: "Try again" }))
   await region.findByText("4 queries")
+})
+
+test("losing contact keeps the rows, says so, and recovers by itself", async () => {
+  const server: FakeServer = { queries: structuredClone(queries) }
+  fakeServer(server)
+  mount()
+  const view = await queriesView("4 queries")
+
+  server.fail = ["/queries"]
+  await revisit()
+  const notice = await view.findByText(/^The list stopped updating at .*\. microdns answered with an error \(500\): internal error\./)
+  expect(notice.textContent).toContain("Retrying automatically.")
+  expect(names()).toEqual(["api.web.test", "example.com", "example.com", "web.test"])
+  expect(view.queryByRole("alert")).toBeNull()
+
+  server.fail = []
+  server.queries!.push(entry(5, "back.test", "A", "forwarded"))
+  await view.findByText("5 queries", undefined, { timeout: 4000 })
+  expect(view.queryByText(/^The list stopped updating/)).toBeNull()
+})
+
+test("Try now retries at once after losing contact", async () => {
+  const server: FakeServer = { queries: structuredClone(queries) }
+  fakeServer(server)
+  const user = userEvent.setup()
+  mount()
+  const view = await queriesView("4 queries")
+
+  server.fail = ["/queries"]
+  await revisit()
+  await view.findByText(/^The list stopped updating/)
+  await settle()
+
+  server.fail = []
+  server.queries!.push(entry(5, "back.test", "A", "forwarded"))
+  await user.click(view.getByRole("button", { name: "Try now" }))
+  await view.findByText("5 queries")
+  expect(view.queryByText(/^The list stopped updating/)).toBeNull()
 })
 
 test("a server restart clears the table and its cursor", async () => {

@@ -23,6 +23,8 @@ import { setItems } from "./select.ts"
 import type { View } from "./views.ts"
 
 export const pollInterval = 1000
+// After a failed fetch, retries wait twice as long each time, up to this.
+export const maxRetryDelay = 30_000
 // Entries kept in the page; older ones drop off the end.
 export const maxEntries = 1000
 
@@ -85,6 +87,14 @@ function formatTime(time: string): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
 }
 
+// Says what went wrong in the operator's terms, not as an API path.
+function problemText(error: unknown): string {
+  if (error instanceof HttpError) {
+    return `microdns answered with an error (${error.status}): ${error.detail}`
+  }
+  return "microdns did not answer; it may be restarting, or the network may be down"
+}
+
 // Lets a long name wrap after its dots rather than mid-label.
 function breakAtDots(element: HTMLElement, name: string) {
   element.replaceChildren()
@@ -114,6 +124,10 @@ export const queriesView: View = (main, context) => {
         </div>
       </div>
       <p data-count class="muted">Loading…</p>
+      <div class="log-problem" role="status" hidden>
+        <p data-problem></p>
+        <ui-button><button type="button" data-retry>Try now</button></ui-button>
+      </div>
       <div class="view-body"></div>
     </section>
   `
@@ -123,6 +137,9 @@ export const queriesView: View = (main, context) => {
   const actions = main.querySelector<HTMLElement>(".actions")!
   const count = main.querySelector<HTMLElement>("[data-count]")!
   const body = main.querySelector<HTMLElement>(".view-body")!
+  const problem = main.querySelector<HTMLElement>(".log-problem")!
+  const problemMessage = main.querySelector<HTMLElement>("[data-problem]")!
+  const retryButton = main.querySelector<HTMLButtonElement>("[data-retry]")!
   const nameInput = main.querySelector("ui-input")!
   const typeSelect = main.querySelector("ui-select")!
   const pause = main.querySelector("ui-toggle")!
@@ -134,6 +151,11 @@ export const queriesView: View = (main, context) => {
   let stopped = false
   let paused = false
   let stopPoll: (() => void) | undefined
+  // Failed fetches in a row; each one doubles the wait before the next try.
+  let failures = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  // When the list last matched the server, for the lost-contact notice.
+  let updatedAt: Date | undefined
   const rows = new Map<number, HTMLTableRowElement>()
 
   const unauthorized = () => {
@@ -273,13 +295,51 @@ export const queriesView: View = (main, context) => {
     filterBar.hidden = true
     actions.hidden = true
     count.hidden = true
+    problem.hidden = true
     body.innerHTML = `<p class="muted"></p>`
     body.querySelector("p")!.textContent = disabledNote
   }
 
   const start = () => {
+    clearTimeout(retryTimer)
+    retryTimer = undefined
     stopPoll?.()
     stopPoll = paused ? undefined : poll(load, pollInterval)
+  }
+
+  const recovered = () => {
+    failures = 0
+    problem.hidden = true
+    problemMessage.textContent = ""
+  }
+
+  // Keeps what is on screen and tries again later. Without any rows yet the
+  // view has nothing to keep, so the failure takes its place.
+  const failed = (error: unknown) => {
+    failures++
+    const delay = Math.min(pollInterval * 2 ** failures, maxRetryDelay)
+    const reason = problemText(error)
+    if (entries === undefined) {
+      const message = `${reason}. Retrying automatically.`
+      if (body.querySelector("[data-message]")?.textContent !== message) {
+        count.textContent = ""
+        showError(body, "Cannot load the query log", message, () => {
+          body.replaceChildren()
+          count.textContent = "Loading…"
+          start()
+        })
+      }
+    } else {
+      const since = updatedAt ? ` at ${formatTime(updatedAt.toISOString())}` : ""
+      const message = `The list stopped updating${since}. ${reason}. Retrying automatically.`
+      if (problemMessage.textContent !== message) {
+        problemMessage.textContent = message
+      }
+      problem.hidden = false
+    }
+    if (!paused) {
+      retryTimer = setTimeout(start, delay)
+    }
   }
 
   let loads = 0
@@ -290,6 +350,8 @@ export const queriesView: View = (main, context) => {
       if (stopped || seq !== loads) {
         return
       }
+      recovered()
+      updatedAt = new Date()
       entries = mergeQueries(entries ?? [], fetched)
       for (const entry of fetched) {
         cursor = Math.max(cursor ?? entry.seq, entry.seq)
@@ -310,15 +372,7 @@ export const queriesView: View = (main, context) => {
         showDisabled()
         return
       }
-      entries = undefined
-      rows.clear()
-      syncActions()
-      count.textContent = ""
-      showError(body, "Cannot load the query log", error, () => {
-        body.replaceChildren()
-        count.textContent = "Loading…"
-        start()
-      })
+      failed(error)
     }
   }
 
@@ -327,6 +381,8 @@ export const queriesView: View = (main, context) => {
     if (paused) {
       stopPoll?.()
       stopPoll = undefined
+      clearTimeout(retryTimer)
+      retryTimer = undefined
       // A fetch under way is dropped; resuming fetches it again.
       loads++
       render()
@@ -366,6 +422,8 @@ export const queriesView: View = (main, context) => {
     pause.querySelector("button")!.focus()
   })
 
+  retryButton.addEventListener("click", () => start())
+
   nameInput.addEventListener("valuechange", (event) => {
     filters.name = event.detail.value
     changed()
@@ -381,5 +439,6 @@ export const queriesView: View = (main, context) => {
   return () => {
     stopped = true
     stopPoll?.()
+    clearTimeout(retryTimer)
   }
 }

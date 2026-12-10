@@ -390,3 +390,26 @@ body {
 ui-alert-dialog-description {
   white-space: pre-line;
 }
+
+/* Global: an author `display` on a component must not undo the hidden attribute. */
+[hidden]:not([hidden="until-found"]) {
+  display: none !important;
+}
+
+/* Lost contact while rows are on screen: say so above them and keep them. */
+.log-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--ui-spacing) * 2) calc(var(--ui-spacing) * 4);
+  align-self: stretch;
+  padding: calc(var(--ui-spacing) * 3) calc(var(--ui-spacing) * 4);
+  border: 1px solid var(--ui-destructive);
+  border-radius: var(--ui-radius, 0.375rem);
+  font-size: 0.875rem;
+}
+
+.panel .log-problem p {
+  flex: 1 1 20rem;
+}
