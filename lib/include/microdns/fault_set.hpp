@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <optional>
 #include <shared_mutex>
@@ -40,6 +41,12 @@ struct Fault {
     friend bool operator==(const Fault&, const Fault&) = default;
 };
 
+// Why FaultSet::update failed.
+enum class FaultUpdateError {
+    not_found, // no fault has the id
+    conflict,  // another fault has the new name and type
+};
+
 // The faults (v4 spec §2), in memory only, shared between the HTTP thread,
 // which changes them, and the DNS thread, which matches every query against
 // them.
@@ -56,6 +63,11 @@ public:
     // fault for the same name and type. The caller validates the name (not a
     // wildcard) and the type (not ANY). Returns the stored fault.
     Fault add(Fault fault);
+
+    // Replaces the fault with this id by `fault`, keeping the id (v4 spec
+    // §2.3). Unlike add, it never replaces another fault: conflict when one
+    // has the new name and type. The caller validates as for add.
+    std::expected<Fault, FaultUpdateError> update(std::string_view id, Fault fault);
 
     // Removes the fault with this id. Returns false if there was none.
     bool remove(std::string_view id);

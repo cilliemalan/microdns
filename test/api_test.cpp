@@ -1049,6 +1049,24 @@ TEST_F(ApiFaultsTest, PostReplacesTheSameNameAndType) {
     EXPECT_EQ(*call("GET", "/faults").body, json::array({second}));
 }
 
+TEST_F(ApiFaultsTest, PutReplacesAFaultKeepingItsId) {
+    post({{"name", "mail.test"}, {"type", "MX"}, {"action", "servfail"}});
+    auto other = post({{"name", "other.test"}, {"action", "drop"}});
+    auto r = call("PUT", "/faults/1", R"({"name": "web.test", "action": "drop", "owner": "ci"})");
+    ASSERT_EQ(r.status, 200) << r.body_text();
+    const json updated = {{"id", "1"}, {"name", "web.test"}, {"action", "drop"}, {"owner", "ci"}};
+    EXPECT_EQ(*r.body, updated);
+    EXPECT_EQ(*call("GET", "/faults").body, json::array({other, updated}));
+
+    auto conflict = call("PUT", "/faults/1", R"({"name": "other.test", "action": "servfail"})");
+    EXPECT_EQ(conflict.status, 409);
+    EXPECT_EQ((*conflict.body)["error"], "another fault has this name and type");
+    EXPECT_EQ(call("PUT", "/faults/9", R"({"name": "a.test", "action": "drop"})").status, 404);
+    EXPECT_EQ(call("PUT", "/faults/1", R"({"name": "a.test", "action": "refuse"})").status, 400);
+    EXPECT_EQ(call("PUT", "/faults/1", "[]").status, 400);
+    EXPECT_EQ(*call("GET", "/faults").body, json::array({other, updated}));
+}
+
 TEST_F(ApiFaultsTest, ListsAndDeletesByOwner) {
     post({{"name", "a.test"}, {"action", "drop"}, {"owner", "remailer"}});
     post({{"name", "b.test"}, {"action", "drop"}, {"owner", "other"}});

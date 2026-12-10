@@ -109,6 +109,7 @@ private:
     ApiResponse post_fault(const ApiRequest& request) const;
     ApiResponse get_faults(const ApiRequest& request) const;
     ApiResponse delete_faults(const ApiRequest& request) const;
+    ApiResponse put_fault(std::string_view id, const ApiRequest& request) const;
     ApiResponse delete_fault(std::string_view id) const;
     ApiResponse healthz(std::string_view method) const;
     ApiResponse get_zones() const;

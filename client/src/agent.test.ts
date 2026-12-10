@@ -53,7 +53,7 @@ test("an agent can enter the API key and continue", async () => {
   const pressed = await agent.act({ steps: [{ ref: "Continue", action: "press" }] })
   expect(pressed.ok, pressed.error?.message).toBe(true)
 
-  await screen.findByRole("region", { name: "Records" })
+  await screen.findByRole("region", { name: "Records and faults" })
   expect(sessionStorage.getItem("microdns.apiKey")).toBe("s3cret")
   expect(namedComponents().map((entry) => entry.label)).toContain("Forget API key")
 })
@@ -61,7 +61,7 @@ test("an agent can enter the API key and continue", async () => {
 test("an agent can move between the views", async () => {
   fakeServer({ zones: [{ name: "test", source: "config" }] })
   mount()
-  await screen.findByRole("region", { name: "Records" })
+  await screen.findByRole("region", { name: "Records and faults" })
   await settle()
   const views = namedComponents().find((entry) => entry.label === "Views")
   expect(views, "the views are missing from the snapshot").toBeTruthy()

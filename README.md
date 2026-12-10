@@ -110,16 +110,15 @@ The web UI is served on the HTTP port, at `http://<host>:8080/`. When
 browser tab's session storage; the page itself loads without it.
 
 The header shows DNS health, the upstreams, and whether the cache and the query
-log are on. Five views, each a link you can bookmark with its filters
+log are on. Four views, each a link you can bookmark with its filters
 (`#/records?name=web&type=A`):
 
 | View | What it does |
 |---|---|
-| Records (`#/records`) | Lists every record, filtered by name, type and owner, refreshed every 2 s. Add, edit and delete records, or delete an owner's records or all of them. |
+| Records (`#/records`) | Lists every record and [fault](#faults) in one table, filtered by name, type, owner and kind (`show=records` or `show=faults`), refreshed every 2 s. A fault's row comes before the records at its name, and a record a fault blocks is marked. Add, edit and delete records and faults, or delete an owner's records or faults, or all of them. |
 | Cache (`#/cache`) | Lists cached answers with a live TTL countdown. Evict one, flush the whole cache, or **Make local** to pin a cached answer's records as local records. |
 | Query log (`#/queries`) | Shows queries as they arrive, newest first, with pause and filters. **Add record…** on a forwarded or cached query opens the add dialog with its name and type. |
 | Zones (`#/zones`) | Lists zones; add and delete API zones. Config zones are read-only. |
-| Faults (`#/faults`) | Lists faults; add one, delete one, or delete them all. |
 
 Polling pauses while the browser tab is hidden. Every control is a named ui-sdk
 part, so the page can be driven by an agent through `createAgent`.
@@ -248,6 +247,8 @@ curl -s -X POST $API/faults -H "$AUTH" -H 'Content-Type: application/json' \
     -d '{"name": "mail.example.test", "type": "MX", "action": "servfail", "owner": "ci"}'
 # 201 {"id": "1", "name": "mail.example.test", "type": "MX", "action": "servfail", "owner": "ci"}
 curl -s "$API/faults?owner=ci" -H "$AUTH"                 # sorted by name, then type
+curl -s -X PUT $API/faults/1 -H "$AUTH" -H 'Content-Type: application/json' \
+    -d '{"name": "mail.example.test", "action": "drop"}'  # 200, same id; 409 if another fault has that name and type
 curl -s -X DELETE $API/faults/1 -H "$AUTH"                # 204, 404 if unknown
 curl -s -X DELETE "$API/faults?owner=ci" -H "$AUTH"       # {"deleted": <n>}
 curl -s -X DELETE "$API/faults?all=true" -H "$AUTH"

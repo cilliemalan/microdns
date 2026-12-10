@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -70,6 +71,30 @@ TEST(FaultSet, AddAssignsNewIdsAndReplacesTheSameNameAndType) {
     EXPECT_EQ(faults.size(), 0u);
     // Ids are not reused.
     EXPECT_EQ(faults.add(fault("mail.test", MX, FaultAction::drop)).id, "3");
+}
+
+TEST(FaultSet, UpdateKeepsTheIdAndMovesTheFault) {
+    FaultSet faults;
+    const Fault first = faults.add(fault("a.test", MX, FaultAction::servfail, "a"));
+    auto updated = faults.update(first.id, fault("b.test", std::nullopt, FaultAction::drop));
+    ASSERT_TRUE(updated);
+    EXPECT_EQ(updated->id, first.id);
+    EXPECT_EQ(faults.list(), std::vector{*updated});
+    EXPECT_FALSE(faults.match(WireName{{"a", "test"}}, MX));
+    EXPECT_EQ(faults.match(WireName{{"b", "test"}}, A), FaultAction::drop);
+    // The same name and type is no conflict with itself.
+    auto again = faults.update(first.id, fault("b.test", std::nullopt, FaultAction::servfail));
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->action, FaultAction::servfail);
+}
+
+TEST(FaultSet, UpdateRefusesAnUnknownIdAndAnotherFaultsNameAndType) {
+    FaultSet faults;
+    const Fault a = faults.add(fault("a.test", MX, FaultAction::servfail));
+    const Fault b = faults.add(fault("b.test", MX, FaultAction::drop));
+    EXPECT_EQ(faults.update("9", fault("c.test", MX, FaultAction::drop)).error(), FaultUpdateError::not_found);
+    EXPECT_EQ(faults.update(b.id, fault("A.test", MX, FaultAction::drop)).error(), FaultUpdateError::conflict);
+    EXPECT_EQ(faults.list(), (std::vector{a, b}));
 }
 
 TEST(FaultSet, ListsByNameThenUntypedThenTypeCode) {

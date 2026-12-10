@@ -266,6 +266,33 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
+function parseFault(body: unknown): Fault {
+  const input = (body ?? {}) as Record<string, unknown>
+  if (typeof input.name !== "string" || !validName(normalise(input.name), false)) {
+    throw new HttpError(400, "invalid name")
+  }
+  if (input.action !== "servfail" && input.action !== "drop") {
+    throw new HttpError(400, "action: must be 'servfail' or 'drop'")
+  }
+  const type = typeof input.type === "string" ? input.type.toUpperCase() : undefined
+  const owner = typeof input.owner === "string" ? input.owner : undefined
+  return {
+    id: "",
+    name: normalise(input.name),
+    ...(type ? { type } : {}),
+    action: input.action,
+    ...(owner ? { owner } : {}),
+  }
+}
+
+// As the server sorts them: by name, then the fault without a type, then by type.
+function sortFaults(faults: Fault[]): Fault[] {
+  return faults.sort(
+    (a, b) =>
+      compare(a.name, b.name) || (a.type === undefined ? -1 : b.type === undefined ? 1 : compare(a.type, b.type)),
+  )
+}
+
 let nextId = 1
 
 function handle(server: FakeServer, method: string, url: URL, body: unknown): Response {
@@ -408,26 +435,10 @@ function handle(server: FakeServer, method: string, url: URL, body: unknown): Re
       return json(200, faults)
     }
     if (method === "POST") {
-      const input = (body ?? {}) as Record<string, unknown>
-      if (typeof input.name !== "string" || !validName(normalise(input.name), false)) {
-        throw new HttpError(400, "invalid name")
-      }
-      if (input.action !== "servfail" && input.action !== "drop") {
-        throw new HttpError(400, "action: must be 'servfail' or 'drop'")
-      }
-      const type = typeof input.type === "string" ? input.type.toUpperCase() : undefined
-      const owner = typeof input.owner === "string" ? input.owner : undefined
-      const fault: Fault = {
-        id: String(nextId++),
-        name: normalise(input.name),
-        ...(type ? { type } : {}),
-        action: input.action,
-        ...(owner ? { owner } : {}),
-      }
+      const fault = parseFault(body)
+      fault.id = String(nextId++)
       const kept = faults.filter((other) => other.name !== fault.name || other.type !== fault.type)
-      server.faults = [...kept, fault].sort(
-        (a, b) => compare(a.name, b.name) || (a.type === undefined ? -1 : b.type === undefined ? 1 : compare(a.type, b.type)),
-      )
+      server.faults = sortFaults([...kept, fault])
       return json(201, fault)
     }
     if (method === "DELETE") {
@@ -445,10 +456,21 @@ function handle(server: FakeServer, method: string, url: URL, body: unknown): Re
 
   const faultPath = /^\/faults\/([^/]+)$/.exec(path)
   if (faultPath) {
+    const index = server.faults!.findIndex((fault) => fault.id === faultPath[1])
+    if (method === "PUT") {
+      const fault = { ...parseFault(body), id: faultPath[1] }
+      if (index < 0) {
+        return error(404, "fault not found")
+      }
+      if (server.faults!.some((other, i) => i !== index && other.name === fault.name && other.type === fault.type)) {
+        return error(409, "another fault has this name and type")
+      }
+      server.faults = sortFaults(server.faults!.map((other, i) => (i === index ? fault : other)))
+      return json(200, fault)
+    }
     if (method !== "DELETE") {
       return error(405, "method not allowed")
     }
-    const index = server.faults!.findIndex((fault) => fault.id === faultPath[1])
     if (index < 0) {
       return error(404, "fault not found")
     }

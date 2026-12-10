@@ -53,6 +53,9 @@ export function mountApp(root: HTMLElement): () => void {
   const showView = () => {
     stop()
     const route = parseRoute(location.hash)
+    if (route.moved) {
+      history.replaceState(history.state, "", formatRoute(route.view, route.params))
+    }
     keyForm.replaceChildren()
     tabs.value = route.view
     tabs.hidden = false

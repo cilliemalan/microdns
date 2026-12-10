@@ -198,6 +198,23 @@ TEST_F(FaultTest, ATypedFaultOverALocalRecordLeavesOtherTypesAlone) {
     EXPECT_EQ(restored->answers[0].rdata, (Bytes{192, 0, 2, 5}));
 }
 
+TEST_F(FaultTest, PutMovesAFaultToAnotherNameAndAction) {
+    const auto id = add_fault({{"name", "a.example.test"}, {"action", "servfail"}});
+    EXPECT_EQ(udp("a.example.test")->header.rcode, servfail);
+
+    auto put = http("PUT", "/faults/" + id, {{"name", "b.example.test"}, {"type", "A"}, {"action", "drop"}});
+    ASSERT_EQ(put.status, 200) << put.body;
+    EXPECT_EQ(json::parse(put.body)["id"], id);
+    EXPECT_EQ(udp("a.example.test")->header.rcode, nxdomain);
+    EXPECT_FALSE(udp("b.example.test", A, 300ms));
+    EXPECT_EQ(udp("b.example.test", MX)->header.rcode, nxdomain);
+
+    add_fault({{"name", "c.example.test"}, {"action", "servfail"}});
+    auto conflict = http("PUT", "/faults/" + id, {{"name", "c.example.test"}, {"action", "drop"}});
+    EXPECT_EQ(conflict.status, 409) << conflict.body;
+    EXPECT_FALSE(udp("b.example.test", A, 300ms));
+}
+
 TEST_F(FaultTest, DropInsideAZoneOverTcp) {
     add_fault({{"name", "gone.example.test"}, {"action", "drop"}});
     TcpDnsClient client(port(), "127.0.0.1", 300ms);

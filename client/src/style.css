@@ -333,6 +333,25 @@ body {
   border-style: dashed;
 }
 
+.records-table .badge,
+.records-table .note {
+  font-family: var(--ui-font-sans);
+}
+
+.records-table tr.blocked td:not(.row-actions) {
+  color: var(--ui-muted-foreground);
+}
+
+.records-table tr.blocked td:nth-child(3) {
+  text-decoration: line-through;
+  text-decoration-color: var(--ui-muted-foreground);
+}
+
+.records-table tr.blocked .note {
+  display: inline-block;
+  font-style: italic;
+}
+
 .cache-table td:nth-child(3),
 .cache-table td:nth-child(5) {
   font-family: inherit;

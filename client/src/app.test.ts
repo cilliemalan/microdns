@@ -85,14 +85,13 @@ test("the records view is the default, and the navigation links every view", asy
   })
   mount()
 
-  expect(await (await view("Records")).findByText("1 record")).toBeTruthy()
+  expect(await (await view("Records and faults")).findByText("1 record, 0 faults")).toBeTruthy()
   const links = navigation().getAllByRole("tab")
   expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     ["Records", "#/records"],
     ["Cache", "#/cache"],
     ["Query log", "#/queries"],
     ["Zones", "#/zones"],
-    ["Faults", "#/faults"],
   ])
   expect(navigation().getByRole("tab", { name: "Records" }).getAttribute("aria-selected")).toBe(
     "true",
@@ -102,7 +101,7 @@ test("the records view is the default, and the navigation links every view", asy
 test("an unknown route shows the records view", async () => {
   fakeServer({})
   mount("#/nowhere")
-  expect(await (await view("Records")).findByText("0 records")).toBeTruthy()
+  expect(await (await view("Records and faults")).findByText("0 records, 0 faults")).toBeTruthy()
 })
 
 test("a route opens its view, and following a link changes view", async () => {
@@ -213,7 +212,7 @@ test("a kept key skips the form, and forgetting it brings the form back", async 
   const user = userEvent.setup()
   mount()
 
-  await view("Records")
+  await view("Records and faults")
   await user.click(screen.getByRole("button", { name: "Forget API key" }))
 
   expect(await screen.findByRole("form", { name: "API key required" })).toBeTruthy()
@@ -227,7 +226,7 @@ test("a 401 during use returns to the key form", async () => {
   fakeServer(server)
   mount()
 
-  await view("Records")
+  await view("Records and faults")
   server.key = "changed"
   location.hash = "#/zones"
 
@@ -242,16 +241,16 @@ test("a failed request shows an error in its view, and Try again recovers", asyn
   const user = userEvent.setup()
   mount()
 
-  const records = await view("Records")
+  const records = await view("Records and faults")
   const alert = await records.findByRole("alert")
-  expect(within(alert).getByRole("heading", { name: "Cannot load records" })).toBeTruthy()
+  expect(within(alert).getByRole("heading", { name: "Cannot load records and faults" })).toBeTruthy()
   expect(alert.textContent).toContain("/records: 500 internal error")
   expect(navigation().getByRole("tab", { name: "Zones" })).toBeTruthy()
   await vi.waitFor(() => expect(status("DNS").textContent).toBe("ok"))
 
   server.fail = []
   await user.click(within(alert).getByRole("button", { name: "Try again" }))
-  expect(await records.findByText("0 records")).toBeTruthy()
+  expect(await records.findByText("0 records, 0 faults")).toBeTruthy()
 })
 
 test("a server restart refetches the shown view", async () => {

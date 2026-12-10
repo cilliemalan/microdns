@@ -1,5 +1,6 @@
 #include "microdns/fault_set.hpp"
 
+#include <algorithm>
 #include <mutex>
 
 namespace microdns {
@@ -29,6 +30,22 @@ Fault FaultSet::add(Fault fault) {
     fault.id = std::to_string(next_id_++);
     Key key{fault.name, fault.type ? std::int32_t{*fault.type} : -1};
     faults_.insert_or_assign(std::move(key), fault);
+    return fault;
+}
+
+std::expected<Fault, FaultUpdateError> FaultSet::update(std::string_view id, Fault fault) {
+    std::unique_lock lock(mutex_);
+    auto it = std::ranges::find_if(faults_, [&](const auto& item) { return item.second.id == id; });
+    if (it == faults_.end()) {
+        return std::unexpected(FaultUpdateError::not_found);
+    }
+    Key key{fault.name, fault.type ? std::int32_t{*fault.type} : -1};
+    if (auto other = faults_.find(key); other != faults_.end() && other != it) {
+        return std::unexpected(FaultUpdateError::conflict);
+    }
+    fault.id = it->second.id;
+    faults_.erase(it);
+    faults_.emplace(std::move(key), fault);
     return fault;
 }
 

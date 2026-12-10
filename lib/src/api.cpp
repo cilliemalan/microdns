@@ -408,6 +408,12 @@ ApiResponse Api::handle(const ApiRequest& request) const {
         if (id.empty() || id.find('/') != std::string_view::npos) {
             return error(404, "not found");
         }
+        if (method == "PUT") {
+            if (request.body.size() > max_body_size) {
+                return error(413, "request body too large");
+            }
+            return put_fault(id, request);
+        }
         if (method != "DELETE") {
             return error(405, "method not allowed");
         }
@@ -732,6 +738,28 @@ ApiResponse Api::post_fault(const ApiRequest& request) const {
         return error(400, fault.error());
     }
     return json_response(201, fault_to_json(faults_->add(std::move(*fault))));
+}
+
+ApiResponse Api::put_fault(std::string_view id, const ApiRequest& request) const {
+    json body = json::parse(request.body, nullptr, false);
+    if (body.is_discarded()) {
+        return error(400, "request body is not valid JSON");
+    }
+    if (!body.is_object()) {
+        return error(400, "request body must be a fault object");
+    }
+    auto fault = fault_from_json(body);
+    if (!fault) {
+        return error(400, fault.error());
+    }
+    auto updated = faults_->update(id, std::move(*fault));
+    if (!updated) {
+        if (updated.error() == FaultUpdateError::not_found) {
+            return error(404, "fault not found");
+        }
+        return error(409, "another fault has this name and type");
+    }
+    return json_response(200, fault_to_json(*updated));
 }
 
 ApiResponse Api::get_faults(const ApiRequest& request) const {

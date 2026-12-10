@@ -184,6 +184,11 @@ export function addFault(fault: NewFault): Promise<Fault> {
   return request<Fault>("/faults", "POST", fault)
 }
 
+// Replaces a fault, keeping its id; 409 when another fault has the new name and type.
+export function updateFault(id: string, fault: NewFault): Promise<Fault> {
+  return request<Fault>(`/faults/${encodeURIComponent(id)}`, "PUT", fault)
+}
+
 export function deleteFault(id: string): Promise<void> {
   return request<void>(`/faults/${encodeURIComponent(id)}`, "DELETE")
 }

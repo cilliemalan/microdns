@@ -43,6 +43,7 @@ A fault changes nothing else: the cache is neither read nor written, nor purged,
 |---|---|---|
 | `POST /faults` | Adds one fault, replacing the fault for the same name and type. | 201, the fault. |
 | `GET /faults?owner=` | Lists the faults, all or one owner's, sorted by name, then the fault without a type, then by type code. | 200, array of faults. |
+| `PUT /faults/{id}` | Replaces one fault's name, type, action and owner, keeping its id. Unlike `POST`, it never replaces another fault: 409 when another fault has the new name and type. | 200, the fault; 404 when no fault has that id. |
 | `DELETE /faults/{id}` | Deletes one fault. | 204; 404 when no fault has that id. |
 | `DELETE /faults?owner=` | Deletes every fault of that owner. | 200, `{"deleted": <n>}`. |
 | `DELETE /faults?all=true` | Deletes every fault. | 200, `{"deleted": <n>}`. |
@@ -61,9 +62,10 @@ A fault in JSON; `type` and `owner` are left out when absent:
 
 ### 2.5 Web UI
 
-- A fifth view, `#/faults`, linked from the navigation bar: a table of faults with name, type ("Any type" when absent), action and owner, sorted as the API sorts them, fetched again every 2 s while shown.
-- **Add fault** opens a dialog with name, a type selector (any type, or one of the types the records view offers plus NS, SOA and HTTPS), the action and an optional owner, and sends `POST /faults`. Server errors appear in the dialog.
-- **Delete** on a row asks for confirmation, then sends `DELETE /faults/{id}`. **Delete all faults** asks for confirmation stating the count, then sends `DELETE /faults?all=true`.
+- Faults are listed in the records view's table, titled "Records and faults", fetched with the records every 2 s; if either list fails to load, the error replaces the table. A fault's row shows its name, type ("Any type" when absent), "Fault: SERVFAIL" or "Fault: No reply" in the data column as a badge, no TTL, and its owner. At each name the fault rows come first, the one without a type before the typed ones, then the records. A record that a fault at its name matches (the same type, or no type) is dimmed and marked "(blocked by fault)".
+- The filters apply to both kinds of row: the name, the owner (whose options are the owners of records and faults), the type (whose options add NS, SOA and HTTPS, and which also keeps the faults without a type), and **Show**: records and faults, records only (`show=records`) or faults only (`show=faults`). The count reads "N records, M faults", or "x of N records, y of M faults" when filtered. The old route `#/faults` is replaced by `#/records?show=faults`; there is no separate faults view.
+- **Add fault** opens a dialog with name, a type selector (any type, or one of the types the records view offers plus NS, SOA and HTTPS), the action and an optional owner, and sends `POST /faults`. **Edit** on a fault row opens the same dialog filled in and sends `PUT /faults/{id}`. Server errors, such as the 409, appear in the dialog; a fault deleted meanwhile is reported there, as for records.
+- **Delete** on a fault row asks for confirmation, then sends `DELETE /faults/{id}`. With an owner filter, **Delete <owner>'s faults** asks for confirmation stating the count, then sends `DELETE /faults?owner=`. **Delete all faults** asks for confirmation stating the count, then sends `DELETE /faults?all=true`. None of them touch records, nor do the records' bulk deletes touch faults.
 - The query log shows the source `fault` as a badge and an RCODE of null as "no reply".
 
 ## 3. TLSA records
@@ -107,6 +109,6 @@ Because such names are never answered locally, a new record no longer shadows th
 
 - Unit tests for the fault set (matching, precedence of a typed fault, replacement, removal by id, owner and all, ordering), the fault JSON, the answer logic with a fault, and the query log forms.
 - Integration tests through a whole server with an in-process upstream: SERVFAIL and no reply over UDP and TCP, for a name inside a zone and a forwarded name, a fault over a local record, and that removing the fault restores the earlier answer.
-- Client tests for the faults view and the query log's fault rows.
+- Client tests for the faults in the records view (order, blocked records, filters, add, edit, delete) and the query log's fault rows; unit and integration tests for `PUT /faults/{id}`.
 - Unit tests for TLSA: JSON parsing and output (ranges, hex rules, case), the stored text form, the RDATA wire form, duplicates, and the cache's reading of relayed TLSA RDATA. Integration tests that add a TLSA record over the API and read the exact RDATA back over UDP and TCP. Client tests for the TLSA dialog fields and table text.
 - Unit tests that empty non-terminals and the root are forwarded outside zones and stay local inside one or without an upstream, and that a new record keeps its ancestors' cached answers. An integration test with the in-process upstream that the parent and the root of a local record reach the upstream with DO set, over UDP and TCP.
