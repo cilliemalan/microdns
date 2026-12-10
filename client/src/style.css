@@ -223,13 +223,62 @@ body {
   font-family: inherit;
 }
 
+/* Filters lead on the left, the log controls sit on the right of the same row. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: calc(var(--ui-spacing) * 4);
+  align-self: stretch;
+}
+
+.toolbar .filters {
+  flex: 1 1 auto;
+  align-self: auto;
+}
+
+/* Every column keeps to one line; only the name wraps, and it takes the slack. */
+.queries-table th,
+.queries-table td {
+  padding-inline: calc(var(--ui-spacing) * 2);
+}
+
+.queries-table td {
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.queries-table td:first-child {
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+
 .queries-table td:nth-child(3) {
   font-family: inherit;
 }
 
 .queries-table td:nth-child(4) {
+  width: 100%;
+  min-width: 22ch;
   font-family: var(--ui-font-mono);
-  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* A flex cell drops out of the table's row box and breaks the row rule. */
+.queries-table td.row-actions {
+  display: table-cell;
+}
+
+.queries-table th:nth-child(7),
+.queries-table td:nth-child(7) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.queries-table td:nth-child(4) ui-button,
+.queries-table td:nth-child(4) button {
+  white-space: normal;
 }
 
 .queries-table td:nth-child(4) button {
@@ -239,8 +288,27 @@ body {
   color: inherit;
   font: inherit;
   text-align: start;
+  overflow-wrap: anywhere;
   text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
   cursor: pointer;
+}
+
+/* Column names stay in view down a long log. */
+.queries-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ui-background);
+  border-block-end: 0;
+  box-shadow: inset 0 -1px 0 var(--ui-border);
+}
+
+/* Once the table fits, the page scrolls it, so the sticky header follows the viewport. */
+@media (min-width: 75rem) {
+  .view-body:has(> .queries-table) {
+    overflow-x: visible;
+  }
 }
 
 .badge {

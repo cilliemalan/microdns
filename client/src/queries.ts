@@ -85,20 +85,33 @@ function formatTime(time: string): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
 }
 
+// Lets a long name wrap after its dots rather than mid-label.
+function breakAtDots(element: HTMLElement, name: string) {
+  element.replaceChildren()
+  name.split(/(?<=\.)/).forEach((part, i) => {
+    if (i > 0) {
+      element.append(document.createElement("wbr"))
+    }
+    element.append(part)
+  })
+}
+
 export const queriesView: View = (main, context) => {
   main.innerHTML = `
     <section class="panel" aria-labelledby="view-title">
       <h2 id="view-title">Query log</h2>
-      <div class="filters" role="search" aria-label="Filter queries">
-        <ui-field>
-          <ui-field-label>Name</ui-field-label>
-          <ui-input><input type="search" autocomplete="off" /></ui-input>
-        </ui-field>
-        ${selectFilter("Type", "Any type", "Show every type")}
-      </div>
-      <div class="actions">
-        <ui-toggle><button type="button" data-pause>Pause</button></ui-toggle>
-        <ui-button><button type="button" data-clear>Clear log</button></ui-button>
+      <div class="toolbar">
+        <div class="filters" role="search" aria-label="Filter queries">
+          <ui-field>
+            <ui-field-label>Name</ui-field-label>
+            <ui-input><input type="search" autocomplete="off" /></ui-input>
+          </ui-field>
+          ${selectFilter("Type", "Any type", "Show every type")}
+        </div>
+        <div class="actions">
+          <ui-toggle><button type="button" data-pause>Pause</button></ui-toggle>
+          <ui-button><button type="button" data-clear>Clear log</button></ui-button>
+        </div>
       </div>
       <p data-count class="muted">Loading…</p>
       <div class="view-body"></div>
@@ -182,6 +195,7 @@ export const queriesView: View = (main, context) => {
     row.insertCell().textContent = entry.client
     row.insertCell().textContent = entry.proto.toUpperCase()
     const name = button(entry.name, `Filter by ${entry.name}`)
+    breakAtDots(name.querySelector("button")!, entry.name)
     name.addEventListener("click", () => filterByName(entry.name))
     row.insertCell().append(name)
     for (const text of [entry.type, entry.rcode ?? "no reply", String(entry.answers)]) {
